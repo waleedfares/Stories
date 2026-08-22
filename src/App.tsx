@@ -35,15 +35,14 @@ export default function App() {
   // the menu in view-only mode.
   const { canOrder, tableNumber, token, resolving, tokenInvalid, expired } = useTableSession()
 
-  // Storefront anon bypasses Supabase entirely (R2 CDN). 120s stale + no focus refetch
-  // cuts ~75% menu.json fetches under heavy traffic; kitchen publishes via POST /r2/export-menu
-  // and storefront invalidates via window event (publishMenuJson) instead of polling.
+  // Availability must reflect ~15-35s: revalidate on focus + 30s stale. 304 via ETag keeps cost low;
+  // max-age=5 on R2 ensures edge freshness without polling every request.
   const { data: menuData, error: menuError, isLoading } = useQuery({
     queryKey: [...queryKeys.menu, lang],
     queryFn: () => fetchMenu({ lang }),
-    staleTime: 120 * 1000,
+    staleTime: 30 * 1000,
     gcTime: 10 * 60 * 1000,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
     refetchOnReconnect: false,
   })
 

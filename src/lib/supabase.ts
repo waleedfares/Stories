@@ -258,10 +258,10 @@ async function fetchPublishedMenu(): Promise<MenuData> {
     throw new Error(GENERIC_ERROR)
   }
 
-  // Heavy anon traffic: rely on Cloudflare CDN (R2 cache-control 60s) + 120s staleTime in App.tsx.
-  // Default cache lets 304s serve from browser/CDN; avoid no-store which bypasses CDN and inflates egress.
+  // Availability toggles must be visible ~15-35s: always revalidate (304 if unchanged via ETag)
+  // so browser never serves 60s stale copy. Edge handles 304 from cache; origin hit only per s-maxage window.
   const response = await fetch(`${R2_PUBLIC_URL}/menu.json`, {
-    cache: "default",
+    cache: "no-cache",
     headers: { Accept: "application/json" },
   })
   if (!response.ok) {
