@@ -456,8 +456,8 @@ begin
       raise exception 'Quantity must be 1-99';
     end if;
 
-    select id, price, title_en, title_ar, modifiers, not_served_windows, is_available, unavailable_dates
-      into v_menu from public.menu where id = v_item->>'itemId';
+    -- Must be SELECT * into %ROWTYPE: PL/pgSQL requires exact column-count match for row variables; explicit list breaks if menu schema drifts (17 cols incl. legacy available_from/to per line 54)
+    select * into v_menu from public.menu where id = v_item->>'itemId';
     if v_menu.id is null then
       raise exception 'Item not found: %', v_item->>'itemId';
     end if;
