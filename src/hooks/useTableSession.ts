@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { resolveTableToken } from "../lib/supabase"
+import { useCart } from "../store/cart"
 
 /**
  * NFC / QR table session hook.
@@ -79,6 +80,16 @@ export function useTableSession() {
 
     if (token) {
       // Fresh tap: validate the token, then persist a 2h session.
+      // Clear any in-memory cart from previous cover in same tab (Option A hygiene for 1000/day).
+      // Use persisted session token for comparison; `session` is mount snapshot so read from storage.
+      const prevToken = readSession()?.token ?? null
+      if (prevToken !== null && prevToken !== token) {
+        try {
+          useCart.getState().clear()
+        } catch {
+          // Ignore store errors.
+        }
+      }
       setResolving(true)
       resolveTableToken(token)
         .then((table) => {
@@ -115,6 +126,7 @@ export function useTableSession() {
   // Auto-expire the session exactly at its deadline, without needing a reload.
   // The in-memory session is kept (so an in-flight submission can finish),
   // but localStorage is purged so a later reload lands in view-only mode.
+  // Also clear in-memory cart on expiry for hygiene (Option A: memory only).
   useEffect(() => {
     if (!session) return
     setExpired(false)
@@ -122,11 +134,21 @@ export function useTableSession() {
     if (msLeft <= 0) {
       setExpired(true)
       clearSession()
+      try {
+        useCart.getState().clear()
+      } catch {
+        // Ignore store errors.
+      }
       return
     }
     const timer = setTimeout(() => {
       setExpired(true)
       clearSession()
+      try {
+        useCart.getState().clear()
+      } catch {
+        // Ignore store errors.
+      }
     }, msLeft)
     return () => clearTimeout(timer)
   }, [session])
