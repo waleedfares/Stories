@@ -35,14 +35,15 @@ export default function App() {
   // the menu in view-only mode.
   const { canOrder, tableNumber, token, resolving, tokenInvalid, expired } = useTableSession()
 
-  // Availability must reflect ~15-35s: revalidate on focus + 30s stale. 304 via ETag keeps cost low;
-  // max-age=5 on R2 ensures edge freshness without polling every request.
+  // Menu loads once per page load/refresh only: no focus or reconnect refetches, zero
+  // mid-session R2 reads. Availability is enforced server-side by submit_order_secure,
+  // so a list that went stale mid-visit can never produce an invalid order.
   const { data: menuData, error: menuError, isLoading } = useQuery({
     queryKey: [...queryKeys.menu, lang],
     queryFn: () => fetchMenu({ lang }),
-    staleTime: 30 * 1000,
+    staleTime: Infinity,
     gcTime: 10 * 60 * 1000,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
 
