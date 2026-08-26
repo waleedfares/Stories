@@ -202,7 +202,7 @@ export default function App() {
             <div className="mt-3 grid grid-cols-2 gap-4 sm:gap-5">
               {visibleItems.map((item, index) => (
                 <MenuItemCard
-                  key={`${activeCatId}-${query}-${item.id}`}
+                  key={item.id}
                   item={item}
                   animationIndex={index}
                   onSelect={setSelectedItem}
