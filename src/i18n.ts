@@ -65,16 +65,16 @@ export const strings = {
     ar: "لا يمكنك إضافته إلى طلبك الآن.",
   },
   viewOnlyBanner: {
-    en: "View-Only Menu — Please tap the NFC card on your table to unlock ordering.",
-    ar: "قائمة للعرض فقط — يرجى لمس بطاقة NFC على طاولتك لفتح إمكانية الطلب.",
+    en: "Please tap the card on your table to unlock ordering.",
+    ar: "يرجى لمس بطاقة طاولتك لفتح إمكانية الطلب",
   },
   sessionExpiredBanner: {
-    en: "Session expired — please tap your table's NFC card again to keep ordering.",
-    ar: "انتهت الجلسة — يرجى لمس بطاقة NFC على طاولتك مرة أخرى للمتابعة.",
+    en: "Session expired — please tap your table card again to keep ordering.",
+    ar: "انتهت الجلسة — يرجى لمس بطاقة طاولتك مرة أخرى للمتابعة.",
   },
   tapToOrder: {
-    en: "Tap NFC card to unlock ordering",
-    ar: "المس بطاقة NFC لفتح إمكانية الطلب",
+    en: "Tap table card to unlock ordering",
+    ar: "المس بطاقة طاولتك لفتح إمكانية الطلب",
   },
 } as const
 
