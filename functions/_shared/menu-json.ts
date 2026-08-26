@@ -19,6 +19,7 @@ export interface MenuRow {
   not_served_windows: unknown
   is_available: boolean
   unavailable_dates: string[] | null
+  created_at: string
 }
 
 export interface MenuPayload {
@@ -38,6 +39,7 @@ export interface MenuPayload {
     notServedWindows?: Array<{ from: string; to: string }>
     isAvailable?: boolean
     unavailableDates?: string[]
+    created_at?: string
   }>
 }
 
@@ -76,12 +78,19 @@ export function formatMenuPayload(
   menuRows: MenuRow[],
   r2PublicUrl: string,
 ): MenuPayload {
+  // Strict deterministic ordering — NEVER by availability.
+  const sortedRows = menuRows.slice().sort((a, b) => {
+    const aTime = a.created_at ? new Date(a.created_at).getTime() : 0
+    const bTime = b.created_at ? new Date(b.created_at).getTime() : 0
+    if (aTime !== bTime) return aTime - bTime
+    return a.id.localeCompare(b.id)
+  })
   return {
     categories: categories.map((row) => ({
       id: row.id,
       label: { en: row.label_en, ar: row.label_ar },
     })),
-    menu: menuRows.map((row) => {
+    menu: sortedRows.map((row) => {
       const image = normalizeImage(row.image, r2PublicUrl)
       const tag = row.tag_en ? { en: row.tag_en, ar: row.tag_ar ?? "" } : undefined
 
@@ -97,6 +106,7 @@ export function formatMenuPayload(
         notServedWindows: normalizeWindows(row.not_served_windows),
         isAvailable: row.is_available,
         unavailableDates: row.unavailable_dates ?? [],
+        created_at: row.created_at,
       }
     }),
   }

@@ -79,7 +79,13 @@ export default function App() {
     } else {
       list = (menuData?.menu ?? []).filter((i) => i.category === activeCatId)
     }
-    return list
+    // Strict deterministic ordering — NEVER sort by availability. Grid index is locked to creation time + id.
+    return list.slice().sort((a, b) => {
+      const aTime = a.created_at ? new Date(a.created_at).getTime() : 0
+      const bTime = b.created_at ? new Date(b.created_at).getTime() : 0
+      if (aTime !== bTime) return aTime - bTime
+      return a.id.localeCompare(b.id)
+    })
   }, [isSearching, trimmedQuery, query, lang, activeCatId, menuData])
 
   const activeLabel = menuData?.categories.find((c) => c.id === activeCatId)?.label[lang]

@@ -76,6 +76,7 @@ interface MenuRow {
   not_served_windows: NotServedWindow[] | null
   is_available: boolean
   unavailable_dates: string[] | null
+  created_at: string
 }
 
 interface LocalizedCategoryRow {
@@ -95,6 +96,7 @@ interface LocalizedMenuRow {
   not_served_windows: NotServedWindow[] | null
   is_available: boolean
   unavailable_dates: string[] | null
+  created_at: string
 }
 
 export interface MenuData {
@@ -136,6 +138,16 @@ export const queryKeys = {
   tableOrders: (tableNumber: string) => ["table-orders", tableNumber] as const,
   tableOrdersSummary: (tableNumber: string) => ["table-orders-summary", tableNumber] as const,
   kitchenOrders: ["kitchen-orders"] as const,
+}
+
+/** Deterministic grid ordering — NEVER sort by availability. */
+function sortMenuItems(items: MenuItem[]): MenuItem[] {
+  return items.slice().sort((a, b) => {
+    const aTime = a.created_at ? new Date(a.created_at).getTime() : 0
+    const bTime = b.created_at ? new Date(b.created_at).getTime() : 0
+    if (aTime !== bTime) return aTime - bTime
+    return a.id.localeCompare(b.id)
+  })
 }
 
 /**
@@ -212,43 +224,46 @@ function normalizePublishedMenu(data: unknown): MenuData {
     })
     .filter((row) => row.id)
 
-  const menu: MenuItem[] = data.menu
-    .filter(isRecord)
-    .map((row) => {
-      const title = isRecord(row.title) ? row.title : {}
-      const description = isRecord(row.description) ? row.description : {}
-      const tag = isRecord(row.tag) ? row.tag : null
-      const notServedWindows = Array.isArray(row.notServedWindows)
-        ? row.notServedWindows.filter(isRecord).map((w) => ({
-            from: String(w.from ?? "").slice(0, 5),
-            to: String(w.to ?? "").slice(0, 5),
-          })).filter((w) => w.from && w.to)
-        : []
-      const unavailableDates = Array.isArray(row.unavailableDates)
-        ? row.unavailableDates.map(String)
-        : []
+  const menu: MenuItem[] = sortMenuItems(
+    data.menu
+      .filter(isRecord)
+      .map((row) => {
+        const title = isRecord(row.title) ? row.title : {}
+        const description = isRecord(row.description) ? row.description : {}
+        const tag = isRecord(row.tag) ? row.tag : null
+        const notServedWindows = Array.isArray(row.notServedWindows)
+          ? row.notServedWindows.filter(isRecord).map((w) => ({
+              from: String(w.from ?? "").slice(0, 5),
+              to: String(w.to ?? "").slice(0, 5),
+            })).filter((w) => w.from && w.to)
+          : []
+        const unavailableDates = Array.isArray(row.unavailableDates)
+          ? row.unavailableDates.map(String)
+          : []
 
-      return {
-        id: String(row.id ?? ""),
-        category: String(row.category ?? ""),
-        title: {
-          en: String(title.en ?? ""),
-          ar: String(title.ar ?? ""),
-        },
-        description: {
-          en: String(description.en ?? ""),
-          ar: String(description.ar ?? ""),
-        },
-        price: Number(row.price ?? 0),
-        image: typeof row.image === "string" ? publicImageUrl(row.image) : undefined,
-        tag: tag ? { en: String(tag.en ?? ""), ar: String(tag.ar ?? "") } : undefined,
-        modifiers: Array.isArray(row.modifiers) ? row.modifiers as ModifierGroup[] : [],
-        notServedWindows,
-        isAvailable: row.isAvailable !== false,
-        unavailableDates,
-      }
-    })
-    .filter((row) => row.id && row.category)
+        return {
+          id: String(row.id ?? ""),
+          category: String(row.category ?? ""),
+          title: {
+            en: String(title.en ?? ""),
+            ar: String(title.ar ?? ""),
+          },
+          description: {
+            en: String(description.en ?? ""),
+            ar: String(description.ar ?? ""),
+          },
+          price: Number(row.price ?? 0),
+          image: typeof row.image === "string" ? publicImageUrl(row.image) : undefined,
+          tag: tag ? { en: String(tag.en ?? ""), ar: String(tag.ar ?? "") } : undefined,
+          modifiers: Array.isArray(row.modifiers) ? row.modifiers as ModifierGroup[] : [],
+          notServedWindows,
+          isAvailable: row.isAvailable !== false,
+          unavailableDates,
+          created_at: typeof row.created_at === "string" ? row.created_at : undefined,
+        }
+      })
+      .filter((row) => row.id && row.category),
+  )
 
   return { categories, menu }
 }
@@ -343,8 +358,8 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
   }
 
   const menuColumns = lang
-    ? `id,category,title:title_${lang},description:description_${lang},price,image,tag:tag_${lang},modifiers,not_served_windows,is_available,unavailable_dates`
-    : "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates"
+    ? `id,category,title:title_${lang},description:description_${lang},price,image,tag:tag_${lang},modifiers,not_served_windows,is_available,unavailable_dates,created_at`
+    : "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
   const categoryColumns = lang ? `id,label:label_${lang}` : "id,label_en,label_ar"
 
   const menuQuery = supabase
@@ -380,39 +395,43 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
         label: { en: r.label_en, ar: r.label_ar },
       }))
 
-  const menu: MenuItem[] = lang
-    ? (((items.data ?? []) as unknown) as LocalizedMenuRow[]).map((r) => ({
-        id: r.id,
-        category: r.category,
-        title: oneLanguage(r.title),
-        description: oneLanguage(r.description),
-        price: Number(r.price),
-        image: publicImageUrl(r.image),
-        tag: r.tag ? oneLanguage(r.tag) : undefined,
-        modifiers: r.modifiers,
-        notServedWindows: (r.not_served_windows ?? []).map((w) => ({
-          from: w.from.slice(0, 5),
-          to: w.to.slice(0, 5),
+  const menu: MenuItem[] = sortMenuItems(
+    lang
+      ? (((items.data ?? []) as unknown) as LocalizedMenuRow[]).map((r) => ({
+          id: r.id,
+          category: r.category,
+          title: oneLanguage(r.title),
+          description: oneLanguage(r.description),
+          price: Number(r.price),
+          image: publicImageUrl(r.image),
+          tag: r.tag ? oneLanguage(r.tag) : undefined,
+          modifiers: r.modifiers,
+          notServedWindows: (r.not_served_windows ?? []).map((w) => ({
+            from: w.from.slice(0, 5),
+            to: w.to.slice(0, 5),
+          })),
+          isAvailable: r.is_available,
+          unavailableDates: r.unavailable_dates ?? [],
+          created_at: (r as unknown as { created_at?: string }).created_at,
+        }))
+      : (((items.data ?? []) as unknown) as MenuRow[]).map((r) => ({
+          id: r.id,
+          category: r.category,
+          title: { en: r.title_en, ar: r.title_ar },
+          description: { en: r.description_en, ar: r.description_ar },
+          price: Number(r.price),
+          image: publicImageUrl(r.image),
+          tag: r.tag_en ? { en: r.tag_en, ar: r.tag_ar ?? "" } : undefined,
+          modifiers: r.modifiers,
+          notServedWindows: (r.not_served_windows ?? []).map((w) => ({
+            from: w.from.slice(0, 5),
+            to: w.to.slice(0, 5),
+          })),
+          isAvailable: r.is_available,
+          unavailableDates: r.unavailable_dates ?? [],
+          created_at: r.created_at,
         })),
-        isAvailable: r.is_available,
-        unavailableDates: r.unavailable_dates ?? [],
-      }))
-    : (((items.data ?? []) as unknown) as MenuRow[]).map((r) => ({
-        id: r.id,
-        category: r.category,
-        title: { en: r.title_en, ar: r.title_ar },
-        description: { en: r.description_en, ar: r.description_ar },
-        price: Number(r.price),
-        image: publicImageUrl(r.image),
-        tag: r.tag_en ? { en: r.tag_en, ar: r.tag_ar ?? "" } : undefined,
-        modifiers: r.modifiers,
-        notServedWindows: (r.not_served_windows ?? []).map((w) => ({
-          from: w.from.slice(0, 5),
-          to: w.to.slice(0, 5),
-        })),
-        isAvailable: r.is_available,
-        unavailableDates: r.unavailable_dates ?? [],
-      }))
+  )
 
   return { categories, menu }
 }

@@ -1326,9 +1326,8 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
     const queryWords = normalizeSearchText(searchQuery).split(" ").filter(Boolean)
     return data.categories
       .map((c) => {
-        return {
-          ...c,
-          items: data.menu.filter((m) => {
+        const items = data.menu
+          .filter((m) => {
             if (m.category !== c.id) return false
             if (queryWords.length === 0) return true
             const itemText = [
@@ -1343,7 +1342,18 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
             ].join(" ")
             const normalizedItemText = normalizeSearchText(itemText)
             return queryWords.every((word) => normalizedItemText.includes(word))
-          }),
+          })
+          // Strict deterministic ordering — NEVER sort by availability. Position locked to creation time + id.
+          .slice()
+          .sort((a, b) => {
+            const aTime = a.created_at ? new Date(a.created_at).getTime() : 0
+            const bTime = b.created_at ? new Date(b.created_at).getTime() : 0
+            if (aTime !== bTime) return aTime - bTime
+            return a.id.localeCompare(b.id)
+          })
+        return {
+          ...c,
+          items,
         }
       })
       .filter((c) => queryWords.length === 0 || c.items.length > 0)

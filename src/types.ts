@@ -41,6 +41,8 @@ export interface MenuItem {
   isAvailable?: boolean
   /** Dates (YYYY-MM-DD) the item is not served on. */
   unavailableDates?: string[]
+  /** Creation timestamp — sole deterministic ordering key (with id as tie-breaker). */
+  created_at?: string
 }
 
 export interface Category {

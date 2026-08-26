@@ -6,7 +6,7 @@ import { formatMenuPayload, type CategoryRow, type MenuRow } from "../functions/
 dotenv.config()
 
 const MENU_CACHE_CONTROL = "no-cache, must-revalidate"
-const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates"
+const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
 
 function envValue(...keys: string[]): string {
