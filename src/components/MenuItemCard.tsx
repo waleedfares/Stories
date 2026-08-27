@@ -26,7 +26,8 @@ export default function MenuItemCard({
   const { lang } = useLang()
   const reason = getUnavailableReason(item)
   const label = unavailableLabel(reason, lang)
-  const animationDelay = `${Math.min(animationIndex * 45, 420)}ms`
+  // Shell cascade finishes ~340ms — offset cards so they feel like the finale, not competing with header
+  const animationDelay = `${Math.min(320 + animationIndex * 45, 740)}ms`
 
   return (
     <button

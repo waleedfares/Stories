@@ -1,4 +1,5 @@
 import { ShoppingBag } from "lucide-react"
+import type { CSSProperties } from "react"
 import { useLang } from "../lang-context"
 import { strings } from "../i18n"
 import { useCart } from "../store/cart"
@@ -12,11 +13,11 @@ export default function CartButton({ onOpen }: { onOpen: () => void }) {
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-safe">
-      <div className="mx-auto max-w-2xl">
+      <div className="animate-shell-up mx-auto max-w-2xl" style={{ "--shell-delay": "0ms" } as CSSProperties}>
         <button
           type="button"
           onClick={onOpen}
-          className="animate-fade pointer-events-auto flex w-full items-center justify-between gap-3 rounded-full bg-gold px-5 py-4 text-bg shadow-lg shadow-black/40 transition-transform active:scale-[0.99]"
+          className="pointer-events-auto flex w-full items-center justify-between gap-3 rounded-full bg-gold px-5 py-4 text-bg shadow-lg shadow-black/40 transition-transform active:scale-[0.99]"
         >
           <span className="flex items-center gap-3">
             <span className="relative grid h-8 w-8 place-items-center rounded-full bg-bg/15">

@@ -165,6 +165,173 @@ body {
   will-change: transform, opacity;
 }
 
+/* ── Shell entrance cascade (A) + micro-polish (E) ── */
+@keyframes shell-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shell-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes divider-grow {
+  from {
+    transform: scaleX(0);
+    opacity: 0;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes title-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pill-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes search-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes shell-blur-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+.animate-shell-up {
+  opacity: 0;
+  animation: shell-up 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: var(--shell-delay, 0ms);
+  will-change: transform, opacity;
+}
+
+.animate-shell-fade {
+  opacity: 0;
+  animation: shell-fade 0.42s ease-out forwards;
+  animation-delay: var(--shell-delay, 0ms);
+}
+
+.animate-divider-grow {
+  opacity: 0;
+  transform-origin: left;
+  animation: divider-grow 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: var(--shell-delay, 320ms);
+  will-change: transform, opacity;
+}
+[dir="rtl"] .animate-divider-grow {
+  transform-origin: right;
+}
+
+.animate-title-reveal {
+  opacity: 0;
+  animation: title-reveal 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: var(--shell-delay, 360ms);
+  will-change: transform, opacity;
+}
+
+.animate-search-reveal {
+  opacity: 0;
+  animation: search-reveal 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: var(--shell-delay, 240ms);
+  will-change: transform, opacity;
+}
+
+.animate-pill-enter {
+  opacity: 0;
+  animation: pill-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: var(--pill-delay, 0ms);
+  will-change: transform, opacity;
+}
+
+.animate-shell-blur {
+  animation: shell-blur-in 0.34s ease-out both;
+}
+
+/* Skeleton shimmer for loading state (C) */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--color-surface) 0%, var(--color-surface-2) 100%);
+  border: 1px solid rgb(197 160 89 / 0.08);
+}
+
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(197 160 89 / 0.08), transparent);
+  transform: translateX(-100%);
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-pill {
+  height: 2.1rem;
+  border-radius: 9999px;
+  min-width: 5.2rem;
+}
+
+.skeleton-card {
+  border-radius: 1rem;
+}
+
+.skeleton-line {
+  height: 0.62rem;
+  border-radius: 9999px;
+  background: var(--color-surface-2);
+}
+
 /* Kitchen availability toggle */
 @keyframes availability-shine {
   from {
@@ -336,6 +503,14 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .menu-cube,
   .animate-menu-card-enter,
+  .animate-shell-up,
+  .animate-shell-fade,
+  .animate-divider-grow,
+  .animate-title-reveal,
+  .animate-search-reveal,
+  .animate-pill-enter,
+  .animate-shell-blur,
+  .skeleton::after,
   .availability-toggle::before,
   .availability-toggle__thumb,
   .availability-toggle__thumb::after,
@@ -344,11 +519,22 @@ body {
   .order-success-mark::after,
   .order-success-shine,
   .order-success-icon {
-    animation: none;
+    animation: none !important;
   }
 
-  .animate-menu-card-enter {
+  .animate-menu-card-enter,
+  .animate-shell-up,
+  .animate-shell-fade,
+  .animate-divider-grow,
+  .animate-title-reveal,
+  .animate-search-reveal,
+  .animate-pill-enter {
     opacity: 1;
     transform: none;
+    filter: none;
+  }
+
+  .skeleton::after {
+    display: none;
   }
 }

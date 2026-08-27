@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
+import type { CSSProperties } from "react"
 import { Search, X } from "lucide-react"
-import type { Category, Lang, MenuItem } from "./types"
+import type { Lang, MenuItem } from "./types"
 import { LangContext, persistLang, storedLang } from "./lang-context"
 import { strings } from "./i18n"
 import { fetchMenu, queryKeys } from "./lib/supabase"
@@ -132,14 +133,56 @@ export default function App() {
   if (isLoading) {
     return (
       <LangContext.Provider value={{ lang, dir, toggle: toggleLang }}>
-        <div dir={dir} className="flex min-h-screen flex-col items-center justify-center bg-bg font-sans text-foreground">
-          <div className="menu-cube-loader" aria-hidden="true">
-            <span className="menu-cube" />
-            <span className="menu-cube" />
-            <span className="menu-cube" />
-            <span className="menu-cube" />
+        <div dir={dir} className="menu-ordering-screen min-h-screen bg-bg font-sans text-foreground">
+          {/* Skeleton shell mirrors final layout to avoid layout shift */}
+          <div className="border-b border-border bg-bg">
+            <div className="pt-safe mx-auto flex max-w-2xl flex-col items-center px-4 pb-3 pt-3">
+              <div className="skeleton h-28 w-28 shrink-0 rounded-full" aria-hidden="true" />
+              <div className="skeleton mt-3 h-2.5 w-24 rounded-full" aria-hidden="true" />
+            </div>
+            <div className="mx-auto max-w-2xl px-4 pb-2.5 pt-1">
+              <div className="skeleton flex h-[46px] items-center gap-3 rounded-full px-4" aria-hidden="true">
+                <span className="h-4 w-4 rounded-full bg-surface-2" />
+                <span className="h-3 flex-1 rounded-full bg-surface-2" />
+              </div>
+            </div>
+            <div className="mx-auto max-w-2xl flex gap-2 overflow-hidden px-4 py-2.5" aria-hidden="true">
+              <span className="skeleton skeleton-pill w-20" />
+              <span className="skeleton skeleton-pill w-24" />
+              <span className="skeleton skeleton-pill w-16" />
+              <span className="skeleton skeleton-pill w-20" />
+            </div>
           </div>
-          <p className="mt-5 text-sm font-semibold text-muted">{strings.loadingMenu[lang]}</p>
+
+          <main className="mx-auto max-w-4xl px-4 pb-32 pt-6">
+            <div className="skeleton h-px w-12" aria-hidden="true" />
+            <div className="skeleton mt-3 h-6 w-40 rounded-full" aria-hidden="true" />
+            <div className="mt-4 grid grid-cols-2 gap-4 sm:gap-5" aria-hidden="true">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="skeleton skeleton-card flex flex-col overflow-hidden rounded-2xl">
+                  <div className="aspect-square w-full bg-surface-2" />
+                  <div className="space-y-2.5 p-3.5">
+                    <div className="skeleton-line w-3/4" />
+                    <div className="skeleton-line w-1/2 opacity-60" />
+                    <div className="pt-1">
+                      <div className="h-4 w-14 rounded-full bg-gold/15" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Centered brand loader keeps identity while skeleton hints layout */}
+            <div className="mt-10 flex flex-col items-center justify-center">
+              <div className="menu-cube-loader" aria-hidden="true">
+                <span className="menu-cube" />
+                <span className="menu-cube" />
+                <span className="menu-cube" />
+                <span className="menu-cube" />
+              </div>
+              <p className="mt-5 text-sm font-semibold text-muted">{strings.loadingMenu[lang]}</p>
+            </div>
+          </main>
         </div>
       </LangContext.Provider>
     )
@@ -164,38 +207,45 @@ export default function App() {
   return (
     <LangContext.Provider value={{ lang, dir, toggle: toggleLang }}>
       <div dir={dir} className="menu-ordering-screen min-h-screen bg-bg font-sans text-foreground">
-        <div className="sticky top-0 z-30 border-b border-border bg-bg/85 backdrop-blur-md">
+        <div className="animate-shell-blur border-b border-border bg-bg">
           <Header tableNumber={tableNumber} />
+          <div
+            style={{ "--shell-delay": "200ms" } as CSSProperties}
+            className="animate-search-reveal mx-auto max-w-2xl px-4 pb-2.5 pt-1"
+          >
+            <div className="flex items-center gap-2 rounded-full border border-border bg-surface px-4 py-2.5 transition-colors focus-within:border-gold/30 focus-within:ring-1 focus-within:ring-gold/15">
+              <Search className="h-4.5 w-4.5 shrink-0 text-muted" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={strings.search[lang]}
+                className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
+              />
+              {query && (
+                <button type="button" onClick={() => setQuery("")} aria-label="Clear search">
+                  <X className="h-4 w-4 text-muted" />
+                </button>
+              )}
+            </div>
+          </div>
           {!isSearching && (
             <CategoryNav active={activeCatId} onSelect={setActiveCat} categories={menuData?.categories ?? []} />
           )}
         </div>
-        <div className="mx-auto max-w-4xl px-4 pt-4">
-          <div className="flex items-center gap-2 rounded-full border border-border bg-surface px-4 py-2.5">
-            <Search className="h-4.5 w-4.5 shrink-0 text-muted" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={strings.search[lang]}
-              className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
-            />
-            {query && (
-              <button type="button" onClick={() => setQuery("")} aria-label="Clear search">
-                <X className="h-4 w-4 text-muted" />
-              </button>
-            )}
-          </div>
-        </div>
 
         {/* Menu list */}
-        <main className="mx-auto max-w-4xl px-4 pb-32 pt-6">
-          <div className="mb-1 h-px w-12 bg-gold/70" />
+        <main className="animate-shell-blur mx-auto max-w-4xl px-4 pb-32 pt-6" style={{ animationDelay: "80ms" } as CSSProperties}>
+          <div
+            style={{ "--shell-delay": "300ms" } as CSSProperties}
+            className="animate-divider-grow mb-1 h-px w-12 bg-gold/70"
+          />
           <h2
+            style={{ "--shell-delay": "340ms" } as CSSProperties}
             className={
-              lang === "ar"
+              (lang === "ar"
                 ? "mt-3 text-xl font-bold text-gold md:text-2xl"
-                : "mt-3 text-xl font-bold uppercase tracking-[0.3em] text-gold md:text-2xl"
+                : "mt-3 text-xl font-bold uppercase tracking-[0.3em] text-gold md:text-2xl") + " animate-title-reveal"
             }
           >
             {isSearching ? strings.search[lang] : activeLabel}
@@ -220,7 +270,10 @@ export default function App() {
         </main>
 
         {expired ? (
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-red-500/40 bg-bg/95 px-4 py-3 pb-safe backdrop-blur">
+          <div
+            style={{ "--shell-delay": "520ms" } as CSSProperties}
+            className="animate-shell-up fixed inset-x-0 bottom-0 z-40 border-t border-red-500/40 bg-bg/95 px-4 py-3 pb-safe backdrop-blur"
+          >
             <p className="mx-auto max-w-2xl text-center text-xs font-semibold leading-relaxed text-red-400">
               {strings.sessionExpiredBanner[lang]}
             </p>
@@ -228,7 +281,10 @@ export default function App() {
         ) : canOrder ? (
           <CartButton onOpen={() => setCartOpen(true)} />
         ) : (
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-gold/30 bg-bg/95 px-4 py-3 pb-safe backdrop-blur">
+          <div
+            style={{ "--shell-delay": "520ms" } as CSSProperties}
+            className="animate-shell-up fixed inset-x-0 bottom-0 z-40 border-t border-gold/30 bg-bg/95 px-4 py-3 pb-safe backdrop-blur"
+          >
             <p className="mx-auto max-w-2xl text-center text-xs font-semibold leading-relaxed text-gold">
               {strings.viewOnlyBanner[lang]}
             </p>
