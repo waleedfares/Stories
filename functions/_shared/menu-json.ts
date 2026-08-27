@@ -45,7 +45,9 @@ export interface MenuPayload {
 
 function normalizeImage(value: string | null | undefined, r2PublicUrl: string): string | undefined {
   if (!value) return undefined
-  const clean = value.trim().split("?")[0].split("#")[0]
+  const raw = value.trim()
+  if (raw.startsWith("data:image/")) return raw
+  const clean = raw.split("?")[0].split("#")[0]
   const publicUrl = r2PublicUrl.replace(/\/+$/, "")
 
   if (!publicUrl) return clean || undefined

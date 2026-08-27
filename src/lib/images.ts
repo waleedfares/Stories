@@ -3,24 +3,24 @@ export interface CompressedImage {
   ext: "webp" | "jpg" | "png"
 }
 
-const MAX_DIMENSION = 800
-const WEBP_QUALITY = 0.75
+const TARGET_WIDTH = 800
+const WEBP_QUALITY = 0.65
+const MAX_DIMENSION = TARGET_WIDTH
 
 /**
- * Reads an image file in the browser, downsizes it to at most MAX_DIMENSION px
- * on its longest side and re-encodes it as WebP. The compressed blob is what
- * actually gets uploaded.
+ * Reads an image file in the browser, downsizes it to 800px width (downscale only)
+ * and re-encodes it as WebP 0.65. Keeps raw dishes/*.webp as source for Node bundle.
  */
-export function compressImage(file: Blob | File, maxDimension = MAX_DIMENSION): Promise<CompressedImage> {
+export function compressImage(file: Blob | File, targetWidth = TARGET_WIDTH): Promise<CompressedImage> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
     const img = new Image()
     img.onload = () => {
       URL.revokeObjectURL(url)
       let { width, height } = img
-      if (width > maxDimension || height > maxDimension) {
-        const scale = Math.min(maxDimension / width, maxDimension / height)
-        width = Math.max(1, Math.round(width * scale))
+      if (width > targetWidth) {
+        const scale = targetWidth / width
+        width = targetWidth
         height = Math.max(1, Math.round(height * scale))
       }
       const canvas = document.createElement("canvas")

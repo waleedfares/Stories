@@ -71,7 +71,7 @@
 <body>
 <div class="topbar">
   <div class="topbar-inner">
-    <div class="brand">BULK IMAGE REPLACE <small>one-time · grouped · lazy · 800px webp 0.75</small> <span class="pill-brutal" id="stagedPill">STAGED: 0</span></div>
+    <div class="brand">BULK IMAGE REPLACE <small>one-time · grouped · lazy · 800w webp 0.65</small> <span class="pill-brutal" id="stagedPill">STAGED: 0</span></div>
     <div id="tabs" class="tabs"></div>
   </div>
 </div>
@@ -124,7 +124,7 @@
     <div id="publishBox" class="notice info" style="display:none;margin-top:10px"></div>
     <div class="log" id="log" style="margin-top:12px">Log: ready.
 - Lazy per-category fetch (not all 130) → egress safe.
-- Upload compresses locally 800px webp 0.75 then staged.
+- Upload compresses locally 800w webp 0.65 then staged (local Canvas Base64 preview).
 - Save All sequential, respects 30/10min, 1× publish + delete old svgs.</div>
   </div>
 
@@ -136,8 +136,8 @@ const HARD_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ
 const HARD_R2_PUBLIC_URL = "https://pub-673fc54195824933884d028194ebe1ca.r2.dev";
 const HARD_PAGES_BASE = location.hostname.includes("pages.dev") ? location.origin : (location.hostname==="localhost"||location.hostname==="127.0.0.1" ? location.origin : "https://stories-7rn.pages.dev");
 
-const MAX_DIMENSION = 800;
-const WEBP_QUALITY = 0.75;
+const TARGET_WIDTH = 800;
+const WEBP_QUALITY = 0.65;
 const FALLBACK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 const $ = s => document.querySelector(s);
@@ -213,17 +213,25 @@ function extractBucketPath(value){
   const rest = value.slice(idx + marker.length).split("?")[0].split("#")[0];
   return rest || null;
 }
-function compressImage(file, maxDimension=MAX_DIMENSION){
+function blobToBase64(blob){
+  return new Promise((resolve, reject)=>{
+    const r=new FileReader();
+    r.onload=()=>resolve(r.result);
+    r.onerror=()=>reject(new Error("Base64 conversion failed"));
+    r.readAsDataURL(blob);
+  });
+}
+function compressImage(file, targetWidth=TARGET_WIDTH){
   return new Promise((resolve, reject)=>{
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = ()=>{
       URL.revokeObjectURL(url);
       let {width,height} = img;
-      if(width > maxDimension || height > maxDimension){
-        const scale = Math.min(maxDimension/width, maxDimension/height);
-        width = Math.max(1, Math.round(width*scale));
-        height = Math.max(1, Math.round(height*scale));
+      if(width > targetWidth){
+        const scale = targetWidth / width;
+        width = targetWidth;
+        height = Math.max(1, Math.round(height * scale));
       }
       const canvas = document.createElement("canvas");
       canvas.width = width; canvas.height = height;
@@ -360,14 +368,16 @@ function renderItems(catId){
         statusEl.textContent="COMPRESSING...";
         log(`Compressing ${item.id}: ${f.name} ${(f.size/1024|0)}KB`);
         const {blob, ext} = await compressImage(f);
+        const dataUrl = await blobToBase64(blob);
+        const b64kb = Math.round(dataUrl.length * 3 / 4 / 1024);
         const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80) || "misc";
         const path = `dishes/${safeId}-${Date.now()}.${ext}`;
-        const previewUrl = URL.createObjectURL(blob);
+        const previewUrl = dataUrl;
         const oldExisting = staged.get(item.id);
-        if(oldExisting?.previewUrl) URL.revokeObjectURL(oldExisting.previewUrl);
+        if(oldExisting?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldExisting.previewUrl);
         const oldPath = item.image ? (extractBucketPath(item.image) || extractStoragePath(item.image)) : null;
-        staged.set(item.id, {item, blob, ext, path, previewUrl, oldImage:item.image, oldPath, categoryId: catId});
-        log(`Staged ${item.id} → ${path} (${(blob.size/1024|0)}KB webp)`);
+        staged.set(item.id, {item, blob, ext, path, previewUrl, dataUrl, oldImage:item.image, oldPath, categoryId: catId, b64kb});
+        log(`Staged ${item.id} → ${path} (${(blob.size/1024|0)}KB webp / ${b64kb}KB b64) 800w 0.65`);
         updateStagedUI();
         renderItems(activeCatId);
       }catch(err){
@@ -379,7 +389,7 @@ function renderItems(catId){
     const clearBtn = card.querySelector(`[data-clear="${item.id}"]`);
     if(clearBtn) clearBtn.onclick=()=>{
       const s = staged.get(item.id);
-      if(s?.previewUrl) URL.revokeObjectURL(s.previewUrl);
+      if(s?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(s.previewUrl);
       staged.delete(item.id);
       log(`Cleared staged ${item.id}`);
       updateStagedUI();
@@ -509,7 +519,7 @@ async function saveAll(startFrom = resumeIndex){
             await new Promise(r=>setTimeout(r, 80));
           }
         }
-        for(const [id] of entries){ if(!failed.find(f=>f.id===id)){ const s=staged.get(id); if(s?.previewUrl) URL.revokeObjectURL(s.previewUrl); staged.delete(id); } }
+        for(const [id] of entries){ if(!failed.find(f=>f.id===id)){ const s=staged.get(id); if(s?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(s.previewUrl); staged.delete(id); } }
         updateStagedUI();
         if(failed.length===0 && activeCatId){ categoryItems.delete(activeCatId); await selectCategory(activeCatId); }
       }
@@ -534,7 +544,7 @@ $("#btnVerifyPin").onclick = verifyPin;
 $("#btnLoadCats").onclick = fetchCategories;
 $("#btnReloadCats").onclick = ()=>{ categories=[]; categoryItems.clear(); fetchCategories(); };
 $("#btnClearStaged").onclick = ()=>{
-  for(const [,s] of staged) if(s.previewUrl) URL.revokeObjectURL(s.previewUrl);
+  for(const [,s] of staged) if(s.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(s.previewUrl);
   staged.clear(); pendingDeletes=[]; failed=[]; resumeIndex=0; progressBar.style.width="0%"; saveStatus.textContent="CLEARED"; updateStagedUI(); if(activeCatId) renderItems(activeCatId); log("Cleared all staged");
 };
 $("#btnSaveAll").onclick = ()=> saveAll(resumeIndex);

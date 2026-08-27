@@ -161,10 +161,12 @@ function sortMenuItems(items: MenuItem[]): MenuItem[] {
  * so URLs stay cacheable.
  */
 export function buildPublicImageUrl(storagePath: string): string {
+  const raw = storagePath.trim()
+  if (raw.startsWith("data:image/")) return raw
   if (!R2_PUBLIC_URL) {
     return FALLBACK_IMAGE
   }
-  const clean = storagePath.trim().split("?")[0].split("#")[0]
+  const clean = raw.split("?")[0].split("#")[0]
 
   if (clean.startsWith(R2_PUBLIC_URL)) return clean
 
