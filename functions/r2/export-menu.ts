@@ -97,6 +97,63 @@ export const onRequestPost: PagesFunction = async (context) => {
     ])
 
     const payload = formatMenuPayload(categories, menuRows, R2_PUBLIC_URL)
+
+    // Embed images as Base64 data URIs so customers fetch single menu.json (no per-image R2 reads)
+    // Keep dishes/*.webp in R2 as permanent source (~5MB). Worker fetch+base64 without sharp (already 800w 0.65).
+    async function arrayBufferToBase64(buffer: ArrayBuffer): Promise<string> {
+      const bytes = new Uint8Array(buffer)
+      const chunk = 8192
+      let binary = ""
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+      }
+      return btoa(binary)
+    }
+    async function fetchAndEncode(imagePath: string): Promise<string | undefined> {
+      if (!imagePath) return undefined
+      const trimmed = imagePath.trim()
+      if (trimmed.startsWith("data:image/")) return trimmed
+      const clean = trimmed.split("?")[0].split("#")[0]
+      const base = R2_PUBLIC_URL.replace(/\/+$/, "")
+      let url: string
+      if (clean.startsWith(base)) url = clean
+      else if (!/^https?:\/\//i.test(clean)) url = `${base}/${clean.replace(/^\/+/, "")}`
+      else {
+        const marker = "/storage/v1/object/public/menu-images/"
+        const idx = clean.indexOf(marker)
+        if (idx !== -1) url = `${base}/${clean.slice(idx + marker.length).replace(/^\/+/, "")}`
+        else return undefined
+      }
+      try {
+        const res = await fetch(url)
+        if (!res.ok) return undefined
+        const ct = res.headers.get("content-type") || "image/webp"
+        const buf = await res.arrayBuffer()
+        if (buf.byteLength > 5 * 1024 * 1024) return undefined
+        const b64 = await arrayBufferToBase64(buf)
+        return `data:${ct};base64,${b64}`
+      } catch {
+        return undefined
+      }
+    }
+    {
+      const CONCURRENCY = 10
+      let idx = 0
+      const queue = payload.menu
+      async function worker() {
+        while (idx < queue.length) {
+          const cur = idx++
+          const it = queue[cur]
+          if (!it.image) continue
+          const dataUrl = await fetchAndEncode(it.image)
+          if (dataUrl) it.image = dataUrl
+        }
+      }
+      if (queue.length > 0) {
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker()))
+      }
+    }
+
     const bodyBytes = new TextEncoder().encode(JSON.stringify(payload))
     const uploadRes = await signedR2Request({
       accountId: R2_ACCOUNT_ID,
