@@ -77,10 +77,10 @@ body {
   }
 }
 .animate-sheet {
-  animation: sheet-up 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: sheet-up 0.20s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .animate-fade {
-  animation: fade-in 0.2s ease-out;
+  animation: fade-in 0.14s ease-out;
 }
 
 /* Modal popup animations */
@@ -126,11 +126,11 @@ body {
 @keyframes menu-card-enter {
   from {
     opacity: 0;
-    transform: translateX(28px) translateY(8px) scale(0.96);
+    transform: translateY(8px) scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateX(0) translateY(0) scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -160,7 +160,7 @@ body {
 
 .animate-menu-card-enter {
   opacity: 0;
-  animation: menu-card-enter 0.48s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  animation: menu-card-enter 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
   animation-delay: var(--menu-card-delay, 0ms);
   will-change: transform, opacity;
 }
@@ -242,11 +242,9 @@ body {
 @keyframes shell-blur-in {
   from {
     opacity: 0;
-    filter: blur(6px);
   }
   to {
     opacity: 1;
-    filter: blur(0);
   }
 }
 
@@ -290,7 +288,7 @@ body {
 
 .animate-pill-enter {
   opacity: 0;
-  animation: pill-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: pill-enter 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   animation-delay: var(--pill-delay, 0ms);
   will-change: transform, opacity;
 }

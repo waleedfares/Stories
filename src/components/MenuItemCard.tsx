@@ -26,15 +26,15 @@ export default function MenuItemCard({
   const { lang } = useLang()
   const reason = getUnavailableReason(item)
   const label = unavailableLabel(reason, lang)
-  // Shell cascade finishes ~340ms — offset cards so they feel like the finale, not competing with header
-  const animationDelay = `${Math.min(320 + animationIndex * 45, 740)}ms`
+  // Balanced: keep luxury stagger but start <100ms — 90+25 cap250 saves ~490ms vs 740
+  const animationDelay = `${Math.min(90 + animationIndex * 25, 250)}ms`
 
   return (
     <button
       type="button"
       onClick={() => onSelect(item)}
       style={{ "--menu-card-delay": animationDelay } as CSSProperties}
-      className="animate-menu-card-enter group flex w-full flex-col overflow-hidden rounded-2xl border border-gold/15 bg-surface/60 text-start transition-all active:scale-[0.98]"
+      className="animate-menu-card-enter group flex w-full flex-col overflow-hidden rounded-2xl border border-gold/15 bg-surface/60 text-start transition-colors active:scale-[0.98]"
     >
       {item.image ? (
         <img

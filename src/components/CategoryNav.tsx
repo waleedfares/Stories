@@ -15,12 +15,12 @@ export default function CategoryNav({
   const { lang } = useLang()
   const railRef = useRef<HTMLDivElement>(null)
 
-  // Keep the active pill scrolled into view.
+  // Keep the active pill scrolled into view — instant to avoid competing with card animation.
   useEffect(() => {
     const rail = railRef.current
     if (!rail) return
     const el = rail.querySelector<HTMLButtonElement>(`[data-cat="${active}"]`)
-    el?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+    el?.scrollIntoView({ behavior: "instant" as ScrollBehavior, inline: "center", block: "nearest" })
   }, [active])
 
   return (
@@ -37,7 +37,7 @@ export default function CategoryNav({
               data-cat={c.id}
               type="button"
               onClick={() => onSelect(c.id)}
-              style={{ "--pill-delay": `${120 + i * 40}ms` } as CSSProperties}
+              style={{ "--pill-delay": `${40 + i * 20}ms` } as CSSProperties}
               className={
                 "animate-pill-enter shrink-0 rounded-full border px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors " +
                 (isActive

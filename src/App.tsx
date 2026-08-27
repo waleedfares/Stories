@@ -134,53 +134,38 @@ export default function App() {
     return (
       <LangContext.Provider value={{ lang, dir, toggle: toggleLang }}>
         <div dir={dir} className="menu-ordering-screen min-h-screen bg-bg font-sans text-foreground">
-          {/* Skeleton shell mirrors final layout to avoid layout shift */}
+          {/* Skeleton Header matching the real layout */}
           <div className="border-b border-border bg-bg">
             <div className="pt-safe mx-auto flex max-w-2xl flex-col items-center px-4 pb-3 pt-3">
               <div className="skeleton h-28 w-28 shrink-0 rounded-full" aria-hidden="true" />
-              <div className="skeleton mt-3 h-2.5 w-24 rounded-full" aria-hidden="true" />
             </div>
             <div className="mx-auto max-w-2xl px-4 pb-2.5 pt-1">
-              <div className="skeleton flex h-[46px] items-center gap-3 rounded-full px-4" aria-hidden="true">
-                <span className="h-4 w-4 rounded-full bg-surface-2" />
-                <span className="h-3 flex-1 rounded-full bg-surface-2" />
-              </div>
+              <div className="skeleton h-10 w-full rounded-full" aria-hidden="true" />
             </div>
-            <div className="mx-auto max-w-2xl flex gap-2 overflow-hidden px-4 py-2.5" aria-hidden="true">
-              <span className="skeleton skeleton-pill w-20" />
-              <span className="skeleton skeleton-pill w-24" />
-              <span className="skeleton skeleton-pill w-16" />
-              <span className="skeleton skeleton-pill w-20" />
+            <div className="mx-auto flex max-w-2xl gap-2 overflow-hidden px-4 py-2.5" aria-hidden="true">
+              <span className="skeleton skeleton-pill w-20 shrink-0" />
+              <span className="skeleton skeleton-pill w-24 shrink-0" />
+              <span className="skeleton skeleton-pill w-28 shrink-0" />
+              <span className="skeleton skeleton-pill w-20 shrink-0" />
+              <span className="skeleton skeleton-pill w-24 shrink-0" />
             </div>
           </div>
 
-          <main className="mx-auto max-w-4xl px-4 pb-32 pt-6">
-            <div className="skeleton h-px w-12" aria-hidden="true" />
-            <div className="skeleton mt-3 h-6 w-40 rounded-full" aria-hidden="true" />
-            <div className="mt-4 grid grid-cols-2 gap-4 sm:gap-5" aria-hidden="true">
+          {/* Skeleton Menu Cards Grid */}
+          <main className="mx-auto max-w-4xl px-4 pb-32 pt-4">
+            <div className="grid min-h-[50vh] grid-cols-2 gap-4 sm:gap-5" aria-hidden="true">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="skeleton skeleton-card flex flex-col overflow-hidden rounded-2xl">
                   <div className="aspect-square w-full bg-surface-2" />
-                  <div className="space-y-2.5 p-3.5">
-                    <div className="skeleton-line w-3/4" />
-                    <div className="skeleton-line w-1/2 opacity-60" />
-                    <div className="pt-1">
-                      <div className="h-4 w-14 rounded-full bg-gold/15" />
+                  <div className="space-y-2 p-3.5">
+                    <div className="skeleton-line w-4/5" />
+                    <div className="skeleton-line w-3/5 opacity-60" />
+                    <div className="pt-2">
+                      <div className="skeleton-line w-1/3 opacity-80" />
                     </div>
                   </div>
                 </div>
               ))}
-            </div>
-
-            {/* Centered brand loader keeps identity while skeleton hints layout */}
-            <div className="mt-10 flex flex-col items-center justify-center">
-              <div className="menu-cube-loader" aria-hidden="true">
-                <span className="menu-cube" />
-                <span className="menu-cube" />
-                <span className="menu-cube" />
-                <span className="menu-cube" />
-              </div>
-              <p className="mt-5 text-sm font-semibold text-muted">{strings.loadingMenu[lang]}</p>
             </div>
           </main>
         </div>
@@ -235,28 +220,13 @@ export default function App() {
         </div>
 
         {/* Menu list */}
-        <main className="animate-shell-blur mx-auto max-w-4xl px-4 pb-32 pt-6" style={{ animationDelay: "80ms" } as CSSProperties}>
-          <div
-            style={{ "--shell-delay": "300ms" } as CSSProperties}
-            className="animate-divider-grow mb-1 h-px w-12 bg-gold/70"
-          />
-          <h2
-            style={{ "--shell-delay": "340ms" } as CSSProperties}
-            className={
-              (lang === "ar"
-                ? "mt-3 text-xl font-bold text-gold md:text-2xl"
-                : "mt-3 text-xl font-bold uppercase tracking-[0.3em] text-gold md:text-2xl") + " animate-title-reveal"
-            }
-          >
-            {isSearching ? strings.search[lang] : activeLabel}
-          </h2>
-
+        <main className="animate-shell-blur mx-auto max-w-4xl px-4 pb-32 pt-4">
           {visibleItems.length === 0 ? (
             <p className="py-16 text-center text-sm text-muted">
               {strings.noItems[lang]}
             </p>
           ) : (
-            <div className="mt-3 grid grid-cols-2 gap-4 sm:gap-5">
+            <div className="grid min-h-[50vh] grid-cols-2 gap-4 sm:gap-5">
               {visibleItems.map((item, index) => (
                 <MenuItemCard
                   key={item.id}
