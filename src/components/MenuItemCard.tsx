@@ -53,34 +53,40 @@ export default function MenuItemCard({
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col px-3.5 pb-3.5 pt-3">
-        <h3
-          className={
-            "line-clamp-2 min-h-[46px] " +
-            (lang === "ar"
-              ? "font-arabic text-sm font-semibold leading-relaxed"
-              : "font-serif text-[15px] font-semibold uppercase tracking-wide leading-snug") +
-            (reason ? " text-muted line-through decoration-gold/50" : " text-foreground")
-          }
-        >
-          {item.title[lang]}
-        </h3>
-        <p
-          className={
-            "mt-1 min-h-[14px] text-[10px] font-bold leading-none " +
-            (lang === "ar" ? "" : "uppercase tracking-wider ") +
-            (label ? "text-red-400" : "invisible select-none")
-          }
-          aria-hidden={!label || undefined}
-        >
-          {label ?? "\u00A0"}
-        </p>
-        <div className="mt-auto flex items-baseline gap-1 pt-2">
-          <span className={"font-serif text-lg font-bold " + (reason ? "text-muted" : "text-gold")}>
+      <div className="flex min-w-0 flex-1 flex-col p-3">
+        <div className="flex items-start justify-between gap-2">
+          <h3
+            className={
+              "line-clamp-2 min-w-0 flex-1 " +
+              (lang === "ar"
+                ? "font-arabic text-sm font-semibold leading-snug"
+                : "font-serif text-[14px] sm:text-[15px] font-semibold uppercase tracking-wide leading-snug") +
+              (reason ? " text-muted line-through decoration-gold/50" : " text-foreground")
+            }
+          >
+            {item.title[lang]}
+          </h3>
+
+          <span
+            className={
+              "shrink-0 font-sans text-[15px] font-bold tabular-nums tracking-tight leading-snug " +
+              (reason ? "text-muted" : "text-gold")
+            }
+          >
             {item.price}
           </span>
-          <span className="text-xs font-medium text-muted">{strings.currency[lang]}</span>
         </div>
+
+        {label && (
+          <p
+            className={
+              "mt-1 text-[10px] font-bold leading-tight text-red-400 " +
+              (lang === "ar" ? "" : "uppercase tracking-wider")
+            }
+          >
+            {label}
+          </p>
+        )}
       </div>
     </button>
   )
