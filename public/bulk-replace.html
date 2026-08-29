@@ -138,6 +138,7 @@ const HARD_PAGES_BASE = location.hostname.includes("pages.dev") ? location.origi
 
 const TARGET_WIDTH = 800;
 const WEBP_QUALITY = 0.65;
+const MAX_BASE64_BYTES = 400 * 1024;
 const FALLBACK_IMAGE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 const $ = s => document.querySelector(s);
@@ -310,7 +311,7 @@ async function selectCategory(catId){
   const {url, anon} = getCfg();
   try{
     const q = encodeURIComponent(catId);
-    const res = await fetch(`${url}/rest/v1/menu?select=id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates&category=eq.${q}&limit=1000`,{
+    const res = await fetch(`${url}/rest/v1/menu?select=id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at&category=eq.${q}&limit=1000`,{
       headers:{apikey: anon, Authorization:`Bearer ${anon}`}
     });
     if(!res.ok) throw new Error(await res.text());
@@ -330,7 +331,7 @@ function renderItems(catId){
   itemsEl.innerHTML="";
   rows.forEach(item=>{
     const stagedInfo = staged.get(item.id);
-    const currentImg = stagedInfo ? stagedInfo.previewUrl : (item.image ? buildPublicImageUrl(item.image) : "");
+    const currentImg = stagedInfo ? stagedInfo.previewUrl : (item.image_base64?.startsWith("data:image/") ? item.image_base64 : (item.image ? buildPublicImageUrl(item.image) : ""));
     const oldPathDisplay = item.image ? extractStoragePath(item.image) : "(no image)";
     const card = document.createElement("div");
     card.className="item";
@@ -371,6 +372,12 @@ function renderItems(catId){
         log(`Compressing ${item.id}: ${f.name} ${(f.size/1024|0)}KB`);
         const {blob, ext} = await compressImage(f);
         const dataUrl = await blobToBase64(blob);
+        if(dataUrl.length > MAX_BASE64_BYTES){
+          statusEl.textContent="TOO LARGE";
+          log(`Reject ${item.id}: ${(dataUrl.length/1024|0)}KB >${MAX_BASE64_BYTES/1024}KB — pick smaller photo`);
+          e.target.value="";
+          return;
+        }
         const b64kb = Math.round(dataUrl.length * 3 / 4 / 1024);
         const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80) || "misc";
         const path = `dishes/${safeId}-${Date.now()}.${ext}`;
@@ -378,7 +385,8 @@ function renderItems(catId){
         const oldExisting = staged.get(item.id);
         if(oldExisting?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(oldExisting.previewUrl);
         const oldPath = item.image ? (extractBucketPath(item.image) || extractStoragePath(item.image)) : null;
-        staged.set(item.id, {item, blob, ext, path, previewUrl, dataUrl, oldImage:item.image, oldPath, categoryId: catId, b64kb});
+        const oldBase64 = item.image_base64 && item.image_base64.startsWith("data:image/") ? item.image_base64 : null;
+        staged.set(item.id, {item, blob, ext, path, previewUrl, dataUrl, oldImage:item.image, oldBase64, oldPath, categoryId: catId, b64kb});
         log(`Staged ${item.id} → ${path} (${(blob.size/1024|0)}KB webp / ${b64kb}KB b64) 800w 0.65`);
         updateStagedUI();
         renderItems(activeCatId);
@@ -466,10 +474,19 @@ async function saveAll(startFrom = resumeIndex){
     }
     const publicPath = upData.path || st.path;
     log(`R2 uploaded ${id}: ${publicPath}`);
+    // Preserve base64: new dataUrl if staged, else lazy fetch old (keeps list cheap)
+    let base64ToSave = st.dataUrl || st.oldBase64 || null;
+    if(!base64ToSave){
+      try{
+        const r = await fetch(`${cfg.url}/rest/v1/menu?select=image_base64&id=eq.${encodeURIComponent(id)}&limit=1`,{headers:{apikey: cfg.anon, Authorization:`Bearer ${cfg.anon}`}});
+        const j = await r.json();
+        base64ToSave = j[0]?.image_base64?.startsWith("data:image/") ? j[0].image_base64 : null;
+      }catch{}
+    }
     const rpcBody = {
       p_pin: cfg.pin, p_id: id, p_title_en: st.item.title_en, p_title_ar: st.item.title_ar,
       p_description_en: st.item.description_en, p_description_ar: st.item.description_ar,
-      p_price: Number(st.item.price), p_image: publicPath,
+      p_price: Number(st.item.price), p_image: publicPath, p_image_base64: base64ToSave,
       p_not_served_windows: st.item.not_served_windows || [], p_is_available: st.item.is_available, p_modifiers: st.item.modifiers || []
     };
     let rpcRes, rpcText;
