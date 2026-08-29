@@ -3,9 +3,28 @@ export interface CompressedImage {
   ext: "webp" | "jpg" | "png"
 }
 
+export const MAX_BASE64_BYTES = 400 * 1024 // 400KB guard (data URL string length)
+
 const TARGET_WIDTH = 800
 const WEBP_QUALITY = 0.65
 const MAX_DIMENSION = TARGET_WIDTH
+
+/**
+ * Encodes a Blob (already 800w WebP 0.65) to data:image/...;base64,... without re-compressing.
+ * Chunked btoa to avoid stack overflow on 50-80KB blobs.
+ */
+export async function blobToDataUrl(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer()
+  const bytes = new Uint8Array(buf)
+  let binary = ""
+  const chunkSize = 8192
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize)
+    binary += String.fromCharCode(...(chunk as unknown as number[]))
+  }
+  const mime = blob.type || "image/webp"
+  return `data:${mime};base64,${btoa(binary)}`
+}
 
 /**
  * Reads an image file in the browser, downsizes it to 800px width (downscale only)

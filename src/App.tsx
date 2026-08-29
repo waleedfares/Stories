@@ -153,7 +153,7 @@ export default function App() {
 
           {/* Skeleton Menu Cards Grid */}
           <main className="mx-auto max-w-4xl px-4 pb-32 pt-4">
-            <div className="grid min-h-[50vh] grid-cols-2 gap-4 sm:gap-5" aria-hidden="true">
+            <div className="grid min-h-[50vh] grid-cols-2 items-start gap-4 sm:gap-5" aria-hidden="true">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="skeleton skeleton-card flex flex-col overflow-hidden rounded-2xl">
                   <div className="aspect-square w-full bg-surface-2" />
@@ -226,7 +226,7 @@ export default function App() {
               {strings.noItems[lang]}
             </p>
           ) : (
-            <div className="grid min-h-[50vh] grid-cols-2 gap-4 sm:gap-5">
+            <div className="grid min-h-[50vh] grid-cols-2 items-start gap-4 sm:gap-5">
               {visibleItems.map((item, index) => (
                 <MenuItemCard
                   key={item.id}

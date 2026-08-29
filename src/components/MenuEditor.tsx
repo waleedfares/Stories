@@ -6,7 +6,7 @@ import { kitchenStrings } from "../kitchen-i18n"
 import { deleteCategory, deleteMenuItem, fetchMenu, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
-import { compressImage } from "../lib/images"
+import { blobToDataUrl, compressImage, MAX_BASE64_BYTES } from "../lib/images"
 import { logError } from "../lib/logger"
 import type {
   Category,
@@ -267,6 +267,7 @@ interface ItemForm {
   descAr: string
   price: string
   image: string
+  imageBase64: string | null
   hours: number[]
   isAvailable: boolean
   modifiers: ModifierGroup[]
@@ -514,7 +515,8 @@ function ItemEditModal({
     descEn: item.description.en,
     descAr: item.description.ar,
     price: String(item.price),
-    image: item.image ?? "",
+    image: item.image?.startsWith("data:image/") ? "" : (item.image ?? ""),
+    imageBase64: item.imageBase64 ?? (item.image?.startsWith("data:image/") ? item.image : null),
     hours: windowsToHours(item.notServedWindows ?? []),
     isAvailable: item.isAvailable !== false,
     modifiers: (item.modifiers ?? []).map((g) => ({
@@ -530,7 +532,7 @@ function ItemEditModal({
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const [stagedImage, setStagedImage] = useState<{ url: string; path: string; blob: Blob } | null>(null)
+  const [stagedImage, setStagedImage] = useState<{ url: string; path: string; blob: Blob; dataUrl: string } | null>(null)
 
   const windows = useMemo(() => hoursToWindows(form.hours), [form.hours])
 
@@ -564,6 +566,7 @@ function ItemEditModal({
       }
 
       let imageToSave = form.image.trim() || null
+      let imageBase64ToSave: string | null = form.imageBase64 ?? null
       let oldImagePath: string | undefined
 
       if (stagedImage) {
@@ -574,6 +577,7 @@ function ItemEditModal({
         }
         uploadedPath = result.path
         imageToSave = result.path!
+        imageBase64ToSave = stagedImage.dataUrl
         oldImagePath = result.oldPath
       }
 
@@ -584,6 +588,7 @@ function ItemEditModal({
         description_ar: form.descAr,
         price,
         image: imageToSave,
+        image_base64: imageBase64ToSave,
         not_served_windows: windows,
         is_available: form.isAvailable,
         modifiers: form.modifiers,
@@ -633,11 +638,17 @@ function ItemEditModal({
     setUploading(true)
     try {
       const { blob, ext } = await compressImage(file)
+      const dataUrl = await blobToDataUrl(blob)
+      if (dataUrl.length > MAX_BASE64_BYTES) {
+        setUploadError(`Image too large (${(dataUrl.length / 1024).toFixed(0)}KB). Max ${MAX_BASE64_BYTES / 1024}KB — try a smaller photo.`)
+        return
+      }
       const safeItem = item.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || "misc"
       const path = `dishes/${safeItem}-${Date.now()}.${ext}`
       const previewUrl = URL.createObjectURL(blob)
-      setStagedImage({ url: previewUrl, path, blob })
-      patch({ image: previewUrl })
+      if (stagedImage) URL.revokeObjectURL(stagedImage.url)
+      setStagedImage({ url: previewUrl, path, blob, dataUrl })
+      patch({ image: previewUrl, imageBase64: dataUrl })
     } catch {
       setUploadError("Failed to process image")
     } finally {
@@ -797,10 +808,9 @@ function ItemEditModal({
               </Field>
               <Field label={t("imageLabel")} full>
                 <div className="flex flex-wrap items-center gap-3">
-                  {form.image ? (
+                  {(form.imageBase64 ?? form.image) ? (
                     <img
-                      src={stagedImage ? stagedImage.url : buildPublicImageUrl(form.image)}
-                      alt=""
+                      src={stagedImage ? stagedImage.url : (form.imageBase64 ?? buildPublicImageUrl(form.image))}
                       loading="lazy"
                       decoding="async"
                       className="h-20 w-20 shrink-0 rounded-xl border border-gold/25 object-cover"
@@ -1115,7 +1125,8 @@ function ItemCard({
         description_en: item.description.en,
         description_ar: item.description.ar,
         price: item.price,
-        image: item.image ?? null,
+        image: item.image?.startsWith("data:image/") ? null : (item.image ?? null),
+        image_base64: item.imageBase64 ?? (item.image?.startsWith("data:image/") ? item.image : null),
         not_served_windows: item.notServedWindows ?? [],
         is_available: nextAvailable,
         modifiers: item.modifiers ?? [],
@@ -1144,9 +1155,9 @@ function ItemCard({
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-4">
             {/* Thumbnail */}
-            {item.image && (
+            {(item.imageBase64 ?? item.image) && (
               <img
-                src={buildPublicImageUrl(item.image)}
+                src={item.imageBase64 ?? buildPublicImageUrl(item.image!)}
                 alt=""
                 loading="lazy"
                 decoding="async"

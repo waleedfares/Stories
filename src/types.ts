@@ -33,6 +33,8 @@ export interface MenuItem {
   description: Localized
   price: number
   image?: string
+  /** Base64 data URL generated at upload-time (800w WebP 0.65). Prefer over image R2 path. */
+  imageBase64?: string
   tag?: Localized
   modifiers?: ModifierGroup[]
   /** Daily windows the item is NOT served (local time "HH:MM"). Empty = always available. */

@@ -36,9 +36,9 @@ export default function MenuItemCard({
       style={{ "--menu-card-delay": animationDelay } as CSSProperties}
       className="animate-menu-card-enter group flex w-full flex-col overflow-hidden rounded-2xl border border-gold/15 bg-surface/60 text-start transition-colors active:scale-[0.98]"
     >
-      {item.image ? (
+      {(item.imageBase64 ?? item.image) ? (
         <img
-          src={buildPublicImageUrl(item.image)}
+          src={item.imageBase64 ?? buildPublicImageUrl(item.image!)}
           alt={item.title.en}
           loading="lazy"
           decoding="async"
@@ -56,7 +56,7 @@ export default function MenuItemCard({
       <div className="flex min-w-0 flex-1 flex-col px-3.5 pb-3.5 pt-3">
         <h3
           className={
-            "line-clamp-2 " +
+            "line-clamp-2 min-h-[46px] " +
             (lang === "ar"
               ? "font-arabic text-sm font-semibold leading-relaxed"
               : "font-serif text-[15px] font-semibold uppercase tracking-wide leading-snug") +
@@ -65,11 +65,16 @@ export default function MenuItemCard({
         >
           {item.title[lang]}
         </h3>
-        {label && (
-          <p className={"mt-1 text-[10px] font-bold text-red-400 " + (lang === "ar" ? "" : "uppercase tracking-wider")}>
-            {label}
-          </p>
-        )}
+        <p
+          className={
+            "mt-1 min-h-[14px] text-[10px] font-bold leading-none " +
+            (lang === "ar" ? "" : "uppercase tracking-wider ") +
+            (label ? "text-red-400" : "invisible select-none")
+          }
+          aria-hidden={!label || undefined}
+        >
+          {label ?? "\u00A0"}
+        </p>
         <div className="mt-auto flex items-baseline gap-1 pt-2">
           <span className={"font-serif text-lg font-bold " + (reason ? "text-muted" : "text-gold")}>
             {item.price}

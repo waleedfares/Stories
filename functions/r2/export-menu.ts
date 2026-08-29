@@ -2,7 +2,7 @@ import { formatMenuPayload, type CategoryRow, type MenuRow } from "../_shared/me
 import { signedR2Request } from "../_shared/r2-s3"
 
 const MENU_CACHE_CONTROL = "public, max-age=5, s-maxage=15, stale-while-revalidate=30"
-const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
+const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
 const RESPONSE_HEADERS = {
   "Content-Type": "application/json",
@@ -97,6 +97,12 @@ export const onRequestPost: PagesFunction = async (context) => {
     ])
 
     const payload = formatMenuPayload(categories, menuRows, R2_PUBLIC_URL)
+    // Pass-through: image_base64 already generated at upload-time (stored in Supabase).
+    // formatMenuPayload prefers image_base64 over R2 URL, so no fetch/encode here — zero subrequests.
+    console.log(
+      `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
+    )
+
     const bodyBytes = new TextEncoder().encode(JSON.stringify(payload))
     const uploadRes = await signedR2Request({
       accountId: R2_ACCOUNT_ID,

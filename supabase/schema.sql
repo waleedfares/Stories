@@ -48,6 +48,7 @@ create table if not exists public.menu (
   description_ar    text not null,
   price             numeric not null,
   image             text,
+  image_base64      text,
   tag_en            text,
   tag_ar            text,
   modifiers         jsonb not null default '[]'::jsonb,
@@ -59,6 +60,10 @@ create table if not exists public.menu (
   unavailable_dates date[] not null default '{}',
   not_served_windows jsonb not null default '[]'::jsonb
 );
+
+-- Backfill for upload-time base64 (Option A v2): stores data:image/webp;base64,... once at upload.
+-- Existing production DBs need: ALTER TABLE public.menu ADD COLUMN IF NOT EXISTS image_base64 text;
+alter table public.menu add column if not exists image_base64 text;
 
 -- Orders. Written ONLY through the submit_order_secure RPC (never directly by
 -- the client). `status` defaults to 'pending'; the kitchen reads it as-is.
@@ -549,9 +554,10 @@ create or replace function insert_menu_item_secure(
   p_description_ar text,
   p_price numeric,
   p_image text,
-  p_not_served_windows jsonb,
-  p_is_available boolean,
-  p_modifiers jsonb
+  p_image_base64 text default null,
+  p_not_served_windows jsonb default '[]'::jsonb,
+  p_is_available boolean default true,
+  p_modifiers jsonb default '[]'::jsonb
 ) returns void language plpgsql security definer set search_path = public as $$
 begin
   perform public.require_valid_pin(p_pin);
@@ -562,10 +568,10 @@ begin
 
   insert into public.menu (
     id, category, title_en, title_ar, description_en, description_ar,
-    price, image, not_served_windows, is_available, modifiers
+    price, image, image_base64, not_served_windows, is_available, modifiers
   ) values (
     p_id, p_category, p_title_en, p_title_ar, p_description_en, p_description_ar,
-    p_price, p_image, p_not_served_windows, p_is_available, p_modifiers
+    p_price, p_image, p_image_base64, p_not_served_windows, p_is_available, p_modifiers
   );
 end;
 $$;
@@ -582,9 +588,10 @@ create or replace function update_menu_item_secure(
   p_description_ar text,
   p_price numeric,
   p_image text,
-  p_not_served_windows jsonb,
-  p_is_available boolean,
-  p_modifiers jsonb
+  p_image_base64 text default null,
+  p_not_served_windows jsonb default '[]'::jsonb,
+  p_is_available boolean default true,
+  p_modifiers jsonb default '[]'::jsonb
 ) returns void language plpgsql security definer set search_path = public as $$
 begin
   perform public.require_valid_pin(p_pin);
@@ -596,6 +603,7 @@ begin
     description_ar = p_description_ar,
     price = p_price,
     image = p_image,
+    image_base64 = p_image_base64,
     not_served_windows = p_not_served_windows,
     is_available = p_is_available,
     modifiers = p_modifiers

@@ -70,6 +70,7 @@ interface MenuRow {
   description_ar: string
   price: number
   image: string | null
+  image_base64: string | null
   tag_en: string | null
   tag_ar: string | null
   modifiers: ModifierGroup[]
@@ -91,6 +92,7 @@ interface LocalizedMenuRow {
   description: string
   price: number
   image: string | null
+  image_base64: string | null
   tag: string | null
   modifiers: ModifierGroup[]
   not_served_windows: NotServedWindow[] | null
@@ -360,8 +362,8 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
   }
 
   const menuColumns = lang
-    ? `id,category,title:title_${lang},description:description_${lang},price,image,tag:tag_${lang},modifiers,not_served_windows,is_available,unavailable_dates,created_at`
-    : "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
+    ? `id,category,title:title_${lang},description:description_${lang},price,image,image_base64,tag:tag_${lang},modifiers,not_served_windows,is_available,unavailable_dates,created_at`
+    : "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
   const categoryColumns = lang ? `id,label:label_${lang}` : "id,label_en,label_ar"
 
   const menuQuery = supabase
@@ -406,6 +408,8 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
           description: oneLanguage(r.description),
           price: Number(r.price),
           image: publicImageUrl(r.image),
+          imageBase64:
+            r.image_base64 && r.image_base64.startsWith("data:image/") ? r.image_base64 : undefined,
           tag: r.tag ? oneLanguage(r.tag) : undefined,
           modifiers: r.modifiers,
           notServedWindows: (r.not_served_windows ?? []).map((w) => ({
@@ -423,6 +427,8 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
           description: { en: r.description_en, ar: r.description_ar },
           price: Number(r.price),
           image: publicImageUrl(r.image),
+          imageBase64:
+            r.image_base64 && r.image_base64.startsWith("data:image/") ? r.image_base64 : undefined,
           tag: r.tag_en ? { en: r.tag_en, ar: r.tag_ar ?? "" } : undefined,
           modifiers: r.modifiers,
           notServedWindows: (r.not_served_windows ?? []).map((w) => ({
@@ -445,6 +451,7 @@ export interface MenuUpdate {
   description_ar?: string
   price?: number
   image?: string | null
+  image_base64?: string | null
   tag_en?: string | null
   tag_ar?: string | null
   modifiers?: ModifierGroup[]
@@ -471,6 +478,7 @@ export async function updateMenuItem(
     p_description_ar: updates.description_ar,
     p_price: updates.price,
     p_image: updates.image,
+    p_image_base64: updates.image_base64 ?? null,
     p_not_served_windows: updates.not_served_windows,
     p_is_available: updates.is_available,
     p_modifiers: updates.modifiers,
@@ -504,6 +512,7 @@ export interface MenuInsert {
   description_ar: string
   price: number
   image?: string | null
+  image_base64?: string | null
   not_served_windows?: NotServedWindow[]
   is_available?: boolean
   modifiers?: ModifierGroup[]
@@ -527,6 +536,7 @@ export async function insertMenuItem(
     p_description_ar: item.description_ar,
     p_price: item.price,
     p_image: item.image ?? null,
+    p_image_base64: item.image_base64 ?? null,
     p_not_served_windows: item.not_served_windows ?? [],
     p_is_available: item.is_available ?? true,
     p_modifiers: item.modifiers ?? [],

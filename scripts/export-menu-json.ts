@@ -1,17 +1,13 @@
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
 import { createClient } from "@supabase/supabase-js"
 import dotenv from "dotenv"
-import sharp from "sharp"
 import { formatMenuPayload, type CategoryRow, type MenuRow } from "../functions/_shared/menu-json"
 
 dotenv.config()
 
 const MENU_CACHE_CONTROL = "no-cache, must-revalidate"
-const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
+const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
-const MAX_WIDTH = 800
-const WEBP_QUALITY = 65
-const CONCURRENCY = 10
 
 function envValue(...keys: string[]): string {
   for (const key of keys) {
@@ -26,38 +22,7 @@ function requireEnv(label: string, value: string): string {
   return value
 }
 
-async function fetchAndEncode(r2PublicUrl: string, imagePath: string): Promise<string | undefined> {
-  if (!imagePath) return undefined
-  const trimmed = imagePath.trim()
-  if (trimmed.startsWith("data:image/")) return trimmed
-  const clean = trimmed.split("?")[0].split("#")[0]
-  const base = r2PublicUrl.replace(/\/+$/, "")
-  let url: string
-  if (clean.startsWith(base)) {
-    url = clean
-  } else if (!/^https?:\/\//i.test(clean)) {
-    url = `${base}/${clean.replace(/^\/+/, "")}`
-  } else {
-    const marker = "/storage/v1/object/public/menu-images/"
-    const idx = clean.indexOf(marker)
-    if (idx !== -1) {
-      url = `${base}/${clean.slice(idx + marker.length).replace(/^\/+/, "")}`
-    } else {
-      // Not a recognized R2/Supabase path — skip encoding, let caller keep original or drop
-      return undefined
-    }
-  }
-  try {
-    const res = await fetch(url)
-    if (!res.ok) throw new Error(`fetch ${res.status} ${url}`)
-    const buf = Buffer.from(await res.arrayBuffer())
-    const out = await sharp(buf).resize({ width: MAX_WIDTH, withoutEnlargement: true }).webp({ quality: WEBP_QUALITY }).toBuffer()
-    return `data:image/webp;base64,${out.toString("base64")}`
-  } catch (e) {
-    console.warn(`skip image ${imagePath}: ${e instanceof Error ? e.message : e}`)
-    return undefined
-  }
-}
+
 
 async function main() {
   const supabaseUrl = requireEnv("SUPABASE_URL", envValue("SUPABASE_URL", "VITE_SUPABASE_URL"))
@@ -86,33 +51,9 @@ async function main() {
     r2PublicUrl,
   )
 
-  // Local Base64 embedding — ZERO Worker usage, keep dishes/*.webp as raw source in R2
-  let encoded = 0
-  let skipped = 0
-  let idx = 0
-  const queue = payload.menu
-  async function worker() {
-    while (idx < queue.length) {
-      const current = idx++
-      const item = queue[current]
-      if (!item.image) continue
-      const dataUrl = await fetchAndEncode(r2PublicUrl, item.image)
-      if (dataUrl) {
-        item.image = dataUrl
-        encoded++
-      } else {
-        skipped++
-      }
-      if ((encoded + skipped) % 20 === 0) {
-        console.log(`  encoded ${encoded} / skipped ${skipped} ...`)
-      }
-    }
-  }
-  if (queue.length > 0) {
-    console.log(`Embedding ${queue.length} images → 800w WebP 0.65 Base64 (concurrency ${CONCURRENCY}) ...`)
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker()))
-    console.log(`Done: ${encoded} embedded, ${skipped} skipped (kept URL or no image)`)
-  }
+  // Pass-through: image_base64 already in DB (upload-time). No fetch/encode.
+  const inlineCount = payload.menu.filter((m) => m.image?.startsWith("data:image/")).length
+  console.log(`Pass-through base64: ${inlineCount}/${payload.menu.length} have inline data URL (image_base64), ${payload.menu.length - inlineCount} use R2 URL fallback`)
 
   const body = JSON.stringify(payload)
   const bodyMB = (Buffer.byteLength(body) / 1024 / 1024).toFixed(2)

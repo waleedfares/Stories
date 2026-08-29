@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "export:menu": "tsx scripts/export-menu-json.ts",
+    "backfill:images": "tsx scripts/backfill-image-base64.ts",
     "r2:cors": "tsx scripts/configure-r2-cors.ts"
   },
   "dependencies": {

@@ -20,6 +20,7 @@ create table if not exists public.menu (
   description_ar text   not null default '',
   price          numeric not null check (price >= 0),
   image          text,
+  image_base64   text,
   tag_en         text,
   tag_ar         text,
   modifiers      jsonb  not null default '[]'::jsonb,
@@ -84,3 +85,4 @@ alter table public.menu drop column if exists not_served_from;
 alter table public.menu drop column if exists not_served_to;
 alter table public.menu add column if not exists is_available boolean not null default true;
 alter table public.menu add column if not exists unavailable_dates date[] not null default '{}'::date[];
+alter table public.menu add column if not exists image_base64 text;
