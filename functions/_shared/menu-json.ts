@@ -13,7 +13,6 @@ export interface MenuRow {
   description_ar: string
   price: number | string
   image: string | null
-  image_base64: string | null
   tag_en: string | null
   tag_ar: string | null
   modifiers: unknown
@@ -94,11 +93,8 @@ export function formatMenuPayload(
       label: { en: row.label_en, ar: row.label_ar },
     })),
     menu: sortedRows.map((row) => {
-      // Prefer upload-time base64 (image_base64) to avoid export-time fetch storm. Fallback to R2 URL.
-      const image =
-        row.image_base64 && row.image_base64.trim().startsWith("data:image/")
-          ? row.image_base64.trim()
-          : normalizeImage(row.image, r2PublicUrl)
+      // Always use R2 URL — image_base64 excluded from bulk fetch (photos served from R2 cache).
+      const image = normalizeImage(row.image, r2PublicUrl)
       const tag = row.tag_en ? { en: row.tag_en, ar: row.tag_ar ?? "" } : undefined
 
       return {

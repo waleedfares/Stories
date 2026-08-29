@@ -6,7 +6,7 @@ import { formatMenuPayload, type CategoryRow, type MenuRow } from "../functions/
 dotenv.config()
 
 const MENU_CACHE_CONTROL = "no-cache, must-revalidate"
-const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
+const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
 
 function envValue(...keys: string[]): string {
@@ -51,9 +51,8 @@ async function main() {
     r2PublicUrl,
   )
 
-  // Pass-through: image_base64 already in DB (upload-time). No fetch/encode.
-  const inlineCount = payload.menu.filter((m) => m.image?.startsWith("data:image/")).length
-  console.log(`Pass-through base64: ${inlineCount}/${payload.menu.length} have inline data URL (image_base64), ${payload.menu.length - inlineCount} use R2 URL fallback`)
+  // R2 URL only — image_base64 excluded from bulk fetch.
+  console.log(`Publish via R2 URLs: ${payload.menu.length} items — image_base64 excluded`)
 
   const body = JSON.stringify(payload)
   const bodyMB = (Buffer.byteLength(body) / 1024 / 1024).toFixed(2)
