@@ -3,7 +3,7 @@ import type { ChangeEvent, ReactNode } from "react"
 import { ArrowLeft, Check, Edit3, Loader2, Plus, Power, Search, Trash2, UploadCloud, X } from "lucide-react"
 import { useLang } from "../lang-context"
 import { kitchenStrings } from "../kitchen-i18n"
-import { deleteCategory, deleteMenuItem, fetchMenu, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys } from "../lib/supabase"
+import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
 import { blobToDataUrl, compressImage, MAX_BASE64_BYTES } from "../lib/images"
@@ -579,6 +579,14 @@ function ItemEditModal({
         imageToSave = result.path!
         imageBase64ToSave = stagedImage.dataUrl
         oldImagePath = result.oldPath
+      } else if (mode === "edit" && imageBase64ToSave == null) {
+        // Preserve existing base64 without re-fetching 6MB list (Option A)
+        try {
+          imageBase64ToSave = await fetchMenuItemImageBase64(item.id)
+        } catch (e) {
+          logError(e, "menu-editor preserve-base64")
+          imageBase64ToSave = null
+        }
       }
 
       const fields = {
@@ -1119,6 +1127,15 @@ function ItemCard({
         setAvailabilityError("Session expired. Please log in again.")
         return
       }
+      // Preserve base64 without re-fetching 6MB list (Option A)
+      let preservedBase64 = item.imageBase64 ?? (item.image?.startsWith("data:image/") ? item.image : null)
+      if (!preservedBase64) {
+        try {
+          preservedBase64 = await fetchMenuItemImageBase64(item.id)
+        } catch (e) {
+          logError(e, "menu-editor preserve-base64-toggle")
+        }
+      }
       const res = await updateMenuItem(pin, item.id, {
         title_en: item.title.en,
         title_ar: item.title.ar,
@@ -1126,7 +1143,7 @@ function ItemCard({
         description_ar: item.description.ar,
         price: item.price,
         image: item.image?.startsWith("data:image/") ? null : (item.image ?? null),
-        image_base64: item.imageBase64 ?? (item.image?.startsWith("data:image/") ? item.image : null),
+        image_base64: preservedBase64,
         not_served_windows: item.notServedWindows ?? [],
         is_available: nextAvailable,
         modifiers: item.modifiers ?? [],

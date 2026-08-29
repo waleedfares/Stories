@@ -361,9 +361,10 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
     throw new Error(GENERIC_ERROR)
   }
 
+  // Staff list: lightweight — exclude image_base64 (~6MB → ~50KB, 99% egress cut). Single-item base64 fetched lazily on edit/toggle.
   const menuColumns = lang
-    ? `id,category,title:title_${lang},description:description_${lang},price,image,image_base64,tag:tag_${lang},modifiers,not_served_windows,is_available,unavailable_dates,created_at`
-    : "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
+    ? `id,category,title:title_${lang},description:description_${lang},price,image,tag:tag_${lang},modifiers,not_served_windows,is_available,unavailable_dates,created_at`
+    : "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
   const categoryColumns = lang ? `id,label:label_${lang}` : "id,label_en,label_ar"
 
   const menuQuery = supabase
@@ -442,6 +443,15 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
   )
 
   return { categories, menu }
+}
+
+/** Lazy fetch for Option A: single-row image_base64 only when editing/toggling (keeps list at ~50KB). */
+export async function fetchMenuItemImageBase64(id: string): Promise<string | null> {
+  if (!supabase) throw new Error(GENERIC_ERROR)
+  const { data, error } = await supabase.from("menu").select("image_base64").eq("id", id).single()
+  if (error) throw new Error(error.message)
+  const v = (data as { image_base64?: string | null } | null)?.image_base64
+  return typeof v === "string" && v.startsWith("data:image/") ? v : null
 }
 
 export interface MenuUpdate {
