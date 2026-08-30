@@ -254,9 +254,11 @@ export default function Checkout() {
 
     window.addEventListener("online", resync)
     document.addEventListener("visibilitychange", resyncWhenVisible)
+    const fallbackId = setInterval(() => reloadCurrentView(), 300_000)
     return () => {
       window.removeEventListener("online", resync)
       document.removeEventListener("visibilitychange", resyncWhenVisible)
+      clearInterval(fallbackId)
       if (resyncTimeoutRef.current) clearTimeout(resyncTimeoutRef.current)
     }
   }, [authed, reloadCurrentView])

@@ -249,7 +249,7 @@ export default function Kitchen() {
     }
   }, [authed, load])
 
-  // Fallback resync when realtime drops (mirrors Checkout): online/visibility with jitter
+  // Fallback resync when realtime drops (mirrors Checkout): online/visibility with jitter + 5m periodic safety net
   useEffect(() => {
     if (!authed) return
     const resyncTimeoutRef = { current: null as ReturnType<typeof setTimeout> | null }
@@ -261,9 +261,11 @@ export default function Kitchen() {
     const onVisible = () => { if (document.visibilityState === "visible") resync() }
     window.addEventListener("online", resync)
     document.addEventListener("visibilitychange", onVisible)
+    const fallbackId = setInterval(() => load(displayLimitRef.current), 300_000)
     return () => {
       window.removeEventListener("online", resync)
       document.removeEventListener("visibilitychange", onVisible)
+      clearInterval(fallbackId)
       if (resyncTimeoutRef.current) clearTimeout(resyncTimeoutRef.current)
     }
   }, [authed, load])
