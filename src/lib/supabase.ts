@@ -334,11 +334,87 @@ function markMenuDirty() {
   }
 }
 
+function markMenuDirtyForId(id: string) {
+  if (typeof window === "undefined" || !id) return
+  try {
+    // If a full publish is already pending, keep it full
+    if (localStorage.getItem("menuDirtyFull") === "1") return
+    const raw = localStorage.getItem("menuDirtyIds")
+    const arr: string[] = raw ? (JSON.parse(raw) as string[]) : []
+    if (!arr.includes(id)) {
+      arr.push(id)
+      // cap at 100 to avoid unbounded growth; fallback to full publish if exceeded
+      if (arr.length > 100) {
+        // too many dirty ids — force full publish
+        localStorage.setItem("menuDirtyFull", "1")
+        localStorage.removeItem("menuDirtyIds")
+      } else {
+        localStorage.setItem("menuDirtyIds", JSON.stringify(arr))
+      }
+    }
+    localStorage.setItem("menuDirty", "1")
+    window.dispatchEvent(new CustomEvent("menu-dirty", { detail: true }))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function markMenuDirtyFull() {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem("menuDirty", "1")
+    localStorage.setItem("menuDirtyFull", "1")
+    localStorage.removeItem("menuDirtyIds")
+    window.dispatchEvent(new CustomEvent("menu-dirty", { detail: true }))
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function clearMenuDirty() {
   if (typeof window === "undefined") return
   try {
     localStorage.removeItem("menuDirty")
+    localStorage.removeItem("menuDirtyIds")
+    localStorage.removeItem("menuDirtyFull")
     window.dispatchEvent(new CustomEvent("menu-dirty", { detail: false }))
+    dispatchMenuPublishWarning(null)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearMenuDirtyForIds(ids: string[]) {
+  if (typeof window === "undefined") return
+  try {
+    if (localStorage.getItem("menuDirtyFull") === "1") {
+      // full pending — incremental clear not applicable, keep full
+      return
+    }
+    const raw = localStorage.getItem("menuDirtyIds")
+    if (!raw) {
+      // no per-id tracking — fallback to full clear if menuDirty set but no ids (legacy)
+      const hasDirty = localStorage.getItem("menuDirty") === "1"
+      if (hasDirty && ids.length > 0) {
+        // nothing to clear per-id, keep dirty
+        return
+      }
+      clearMenuDirty()
+      return
+    }
+    const arr = JSON.parse(raw) as string[]
+    const remaining = arr.filter((id) => !ids.includes(id))
+    if (remaining.length === 0) {
+      localStorage.removeItem("menuDirtyIds")
+      // if no ids left and not full, clear dirty flag
+      if (localStorage.getItem("menuDirtyFull") !== "1") {
+        localStorage.removeItem("menuDirty")
+        window.dispatchEvent(new CustomEvent("menu-dirty", { detail: false }))
+      }
+    } else {
+      localStorage.setItem("menuDirtyIds", JSON.stringify(remaining))
+      window.dispatchEvent(new CustomEvent("menu-dirty", { detail: true }))
+    }
     dispatchMenuPublishWarning(null)
   } catch {
     // ignore storage errors
@@ -353,12 +429,36 @@ export function isMenuDirty(): boolean {
   }
 }
 
-export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error?: string }> {
+export function getDirtyMenuIds(): string[] {
   try {
+    if (typeof window !== "undefined" && localStorage.getItem("menuDirtyFull") === "1") return []
+    const raw = typeof window !== "undefined" ? localStorage.getItem("menuDirtyIds") : null
+    if (!raw) return []
+    const arr = JSON.parse(raw) as unknown
+    if (!Array.isArray(arr)) return []
+    return arr.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, 100)
+  } catch {
+    return []
+  }
+}
+
+export function isFullPublishPending(): boolean {
+  try {
+    return typeof window !== "undefined" && localStorage.getItem("menuDirtyFull") === "1"
+  } catch {
+    return false
+  }
+}
+
+export async function publishMenuJsonForIds(pin: string, ids: string[]): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const clean = ids.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, 100)
+    const payload: Record<string, unknown> = { pin }
+    if (clean.length > 0) payload.dirtyIds = clean
     const response = await fetch("/r2/export-menu", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin }),
+      body: JSON.stringify(payload),
     })
     const data = await response.json().catch(() => null)
     if (!response.ok || !data?.ok) {
@@ -366,7 +466,8 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
-    clearMenuDirty()
+    if (clean.length > 0) clearMenuDirtyForIds(clean)
+    else clearMenuDirty()
     return { ok: true }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
@@ -375,10 +476,52 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
   }
 }
 
-async function mutationSuccess(_pin: string): Promise<MutationResult> {
-  // Option A: decouple save from publish — save succeeds instantly, publish is on-demand.
-  // This cuts Supabase SELECT egress from N*1.6MB per edit to 1.6MB per Publish tap.
-  markMenuDirty()
+export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const dirtyIds = getDirtyMenuIds()
+    const payload: Record<string, unknown> = { pin }
+    if (dirtyIds.length > 0 && dirtyIds.length <= 100) {
+      payload.dirtyIds = dirtyIds
+    }
+    const response = await fetch("/r2/export-menu", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data?.ok) {
+      const error = data?.error ?? `Menu publish failed: ${response.status}`
+      dispatchMenuPublishWarning(error)
+      return { ok: false, error }
+    }
+    // Incremental: clear only published ids, preserve other pending image edits
+    if (dirtyIds.length > 0) {
+      clearMenuDirtyForIds(dirtyIds)
+      // if incremental succeeded but full was pending, keep full flag
+      if (isFullPublishPending()) {
+        // keep full pending — don't clear
+      } else if (getDirtyMenuIds().length === 0 && !isMenuDirty()) {
+        // already cleared
+      }
+    } else {
+      clearMenuDirty()
+    }
+    return { ok: true }
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    dispatchMenuPublishWarning(error)
+    return { ok: false, error }
+  }
+}
+
+async function mutationSuccess(_pin: string, dirtyId?: string | null): Promise<MutationResult> {
+  // Option A+D: decouple save from publish + track per-item dirty ids for incremental publish (~12KB vs 1.6MB per Publish).
+  // Availability-only toggles will auto-publish elsewhere; this path is for manual Publish.
+  if (dirtyId) {
+    markMenuDirtyForId(dirtyId)
+  } else {
+    markMenuDirty()
+  }
   return { ok: true }
 }
 
@@ -550,7 +693,7 @@ export async function updateMenuItem(
     p_modifiers: updates.modifiers,
   })
   if (error) return { ok: false, error: error.message }
-  return mutationSuccess(pin)
+  return mutationSuccess(pin, id)
 }
 
 /**
@@ -566,7 +709,7 @@ export async function deleteMenuItem(
     p_id: id,
   })
   if (error) return { ok: false, error: error.message }
-  return mutationSuccess(pin)
+  return mutationSuccess(pin, id)
 }
 
 export interface MenuInsert {
@@ -608,7 +751,7 @@ export async function insertMenuItem(
     p_modifiers: item.modifiers ?? [],
   })
   if (error) return { ok: false, error: error.message }
-  return mutationSuccess(pin)
+  return mutationSuccess(pin, item.id)
 }
 
 export interface CategoryInsert {
@@ -632,7 +775,8 @@ export async function insertCategory(
     p_label_ar: category.label_ar,
   })
   if (error) return { ok: false, error: error.message }
-  return mutationSuccess(pin)
+  markMenuDirtyFull()
+  return { ok: true }
 }
 
 /**
@@ -648,7 +792,8 @@ export async function deleteCategory(
     p_id: id,
   })
   if (error) return { ok: false, error: error.message }
-  return mutationSuccess(pin)
+  markMenuDirtyFull()
+  return { ok: true }
 }
 
 export interface OrderPayload {

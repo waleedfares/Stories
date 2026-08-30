@@ -122,5 +122,4 @@ export const kitchenStrings = {
   published: { en: "Published", ar: "تم النشر" },
   publishing: { en: "Publishing…", ar: "جارٍ النشر…" },
   unpublishedChanges: { en: "Unpublished changes — tap Publish to update customers", ar: "تغييرات غير منشورة — اضغط نشر لتحديث العملاء" },
-  publishHint: { en: "Edits save instantly to database. Publish repacks 1.6MB menu.json once.", ar: "التعديلات تُحفظ فورًا. النشر يعيد حزم 1.6 ميجا مرة واحدة." },
 } as const

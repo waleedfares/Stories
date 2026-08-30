@@ -43,9 +43,12 @@ export const onRequestOptions: PagesFunction = async () => {
 
 export const onRequestPost: PagesFunction = async (context) => {
   try {
-    const body = (await context.request.json().catch(() => null)) as { pin?: unknown } | null
+    const body = (await context.request.json().catch(() => null)) as { pin?: unknown; dirtyIds?: unknown } | null
     const pin = typeof body?.pin === "string" ? body.pin.trim() : ""
     if (!pin) return json({ error: "pin is required" }, 400)
+    const dirtyIds = Array.isArray(body?.dirtyIds)
+      ? (body.dirtyIds as unknown[]).filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, 100)
+      : []
 
     const env = context.env as Record<string, unknown>
     const SUPABASE_URL = envValue(env, "SUPABASE_URL", "VITE_SUPABASE_URL")
@@ -87,21 +90,106 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     // Explicit limit 1000 prevents silent PostgREST default truncation (fails loud if >1000 items)
-    const [categories, menuRows] = await Promise.all([
-      fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, {
-        headers: supabaseHeaders,
-      }).then((response) => readJson<CategoryRow[]>(response)),
-      fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, {
-        headers: supabaseHeaders,
-      }).then((response) => readJson<MenuRow[]>(response)),
-    ])
+    // Incremental publish (Option D): if dirtyIds provided (1-100) we fetch existing menu.json from R2 (free) + only dirty rows from Supabase (~12KB per item vs 1.6MB full)
+    let categories: CategoryRow[]
+    let payload: ReturnType<typeof formatMenuPayload>
+    let incremental = false
 
-    const payload = formatMenuPayload(categories, menuRows, R2_PUBLIC_URL)
-    // Pass-through: image_base64 already generated at upload-time (stored in Supabase).
-    // formatMenuPayload prefers image_base64 over R2 URL, so no fetch/encode here — zero subrequests.
-    console.log(
-      `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
-    )
+    if (dirtyIds.length > 0) {
+      // Try incremental: fetch fresh categories (small) + existing R2 bundle + dirty rows
+      try {
+        const [freshCategories, existingRes] = await Promise.all([
+          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, {
+            headers: supabaseHeaders,
+          }).then((response) => readJson<CategoryRow[]>(response)),
+          fetch(`${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`, { headers: { Accept: "application/json" }, cache: "no-store" as RequestCache }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        ])
+        categories = freshCategories
+
+        if (existingRes && typeof existingRes === "object" && Array.isArray((existingRes as { menu?: unknown }).menu) && Array.isArray((existingRes as { categories?: unknown }).categories)) {
+          const existing = existingRes as { categories: Array<{ id: string; label: { en: string; ar: string } }>; menu: Array<Record<string, unknown>> }
+          // Fetch only dirty rows from Supabase via individual eq filters (avoids quoting issues, 1-3 rows typical)
+          const dirtyRowsArrays = await Promise.all(
+            dirtyIds.map(async (id) => {
+              const res = await fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&id=eq.${encodeURIComponent(id)}`, {
+                headers: supabaseHeaders,
+              })
+              if (!res.ok) return [] as MenuRow[]
+              return (await res.json()) as MenuRow[]
+            }),
+          )
+          const dirtyRows = dirtyRowsArrays.flat()
+
+          // Format dirty rows to payload items (reuse same mapping as formatMenuPayload)
+          const dirtyPayload = formatMenuPayload(categories, dirtyRows, R2_PUBLIC_URL)
+          const dirtyMap = new Map(dirtyPayload.menu.map((m) => [m.id, m]))
+          const existingMap = new Map(existing.menu.map((m) => [String((m as { id?: unknown }).id ?? ""), m as Record<string, unknown>]).filter(([id]) => id))
+
+          for (const id of dirtyIds) {
+            const updated = dirtyMap.get(id) as unknown as Record<string, unknown> | undefined
+            if (updated) {
+              existingMap.set(id, updated)
+            } else {
+              // deleted
+              existingMap.delete(id)
+            }
+          }
+
+          // Also handle inserts where dirtyRows contains new ids not in dirtyIds list? (should be in list)
+          for (const [id, item] of dirtyMap) {
+            if (!dirtyIds.includes(id)) existingMap.set(id, item as unknown as Record<string, unknown>)
+          }
+
+          // Rebuild sorted menu
+          const mergedMenu = Array.from(existingMap.values()).sort((a, b) => {
+            const aTime = typeof (a as { created_at?: unknown }).created_at === "string" ? new Date((a as { created_at: string }).created_at).getTime() : 0
+            const bTime = typeof (b as { created_at?: unknown }).created_at === "string" ? new Date((b as { created_at: string }).created_at).getTime() : 0
+            if (aTime !== bTime) return aTime - bTime
+            return String((a as { id: string }).id).localeCompare(String((b as { id: string }).id))
+          })
+
+          payload = {
+            categories: categories.map((row) => ({ id: row.id, label: { en: row.label_en, ar: row.label_ar } })),
+            menu: mergedMenu as ReturnType<typeof formatMenuPayload>["menu"],
+          }
+          incremental = true
+          console.log(`menu.json incremental: ${dirtyIds.length} dirty, ${dirtyRows.length} fetched, ${payload.menu.length} total (Supabase ~${JSON.stringify(dirtyRows).length / 1024 | 0}KB vs 1.6MB full)`)
+        } else {
+          throw new Error("existing menu.json missing or invalid — fallback to full")
+        }
+      } catch (e) {
+        console.log(`incremental fallback to full: ${e instanceof Error ? e.message : String(e)}`)
+        // Fallback to full fetch
+        const [cats, rows] = await Promise.all([
+          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, {
+            headers: supabaseHeaders,
+          }).then((response) => readJson<CategoryRow[]>(response)),
+          fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, {
+            headers: supabaseHeaders,
+          }).then((response) => readJson<MenuRow[]>(response)),
+        ])
+        categories = cats
+        payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
+        console.log(
+          `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
+        )
+      }
+    } else {
+      // Full publish (no dirtyIds or full pending)
+      const [cats, rows] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, {
+          headers: supabaseHeaders,
+        }).then((response) => readJson<CategoryRow[]>(response)),
+        fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, {
+          headers: supabaseHeaders,
+        }).then((response) => readJson<MenuRow[]>(response)),
+      ])
+      categories = cats
+      payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
+      console.log(
+        `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
+      )
+    }
 
     const bodyBytes = new TextEncoder().encode(JSON.stringify(payload))
     const uploadRes = await signedR2Request({

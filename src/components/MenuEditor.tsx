@@ -3,7 +3,7 @@ import type { ChangeEvent, ReactNode } from "react"
 import { ArrowLeft, Check, Edit3, Loader2, Plus, Power, Search, Trash2, UploadCloud, X } from "lucide-react"
 import { useLang } from "../lang-context"
 import { kitchenStrings } from "../kitchen-i18n"
-import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys, publishMenuJson, isMenuDirty } from "../lib/supabase"
+import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
 import { blobToDataUrl, compressImage, MAX_BASE64_BYTES } from "../lib/images"
@@ -507,6 +507,7 @@ function ItemEditModal({
 }) {
   const { lang } = useLang()
   const t = (k: keyof typeof kitchenStrings) => kitchenStrings[k][lang]
+  const queryClient = useQueryClient()
 
   const [form, setForm] = useState<ItemForm>(() => ({
     category: item.category,
@@ -620,6 +621,19 @@ function ItemEditModal({
         if (stagedImage) {
           URL.revokeObjectURL(stagedImage.url)
           setStagedImage(null)
+        }
+        // Auto-publish if availability changed (even if image also changed per user request "if both add publish")
+        const hasImageChange = !!stagedImage
+        const hasAvailabilityChange =
+          form.isAvailable !== (item.isAvailable !== false) ||
+          JSON.stringify(windows) !== JSON.stringify(item.notServedWindows ?? [])
+        if (hasAvailabilityChange) {
+          // fire-and-forget incremental publish (~12KB) — clears dirty for this id only, preserves other image pending
+          void publishMenuJsonForIds(pin, [item.id])
+            .then((pub) => {
+              if (pub.ok) queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+            })
+            .catch((e) => logError(e, "auto-publish availability"))
         }
         setSaved(true)
         setTimeout(() => {
@@ -1158,6 +1172,12 @@ function ItemCard({
       }
       onAvailabilityUpdated(item.id, nextAvailable)
       queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+      // Auto-publish availability toggle (incremental ~12KB, clears only this id — preserves manual image pending)
+      void publishMenuJsonForIds(pin, [item.id])
+        .then((pub) => {
+          if (pub.ok) queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+        })
+        .catch((e) => logError(e, "auto-publish availability toggle"))
     } catch {
       setAvailabilityError(t("availabilityUpdateFailed"))
     } finally {
@@ -1453,7 +1473,6 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
                   : "bg-surface border border-border text-muted active:bg-surface-2") +
               (publishing ? " opacity-70" : "")
             }
-            title={t("publishHint")}
           >
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : publishSuccess ? <Check className="h-4 w-4" /> : <UploadCloud className="h-4 w-4" />}
             {publishing ? t("publishing") : publishSuccess ? t("published") : menuDirty ? t("publishPending") : t("publish")}
@@ -1539,10 +1558,7 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
 
       {menuDirty && !publishWarning && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <div>
-            <p className="text-sm font-bold text-amber-300">{t("unpublishedChanges")}</p>
-            <p className="mt-1 text-xs text-amber-200/80">{t("publishHint")}</p>
-          </div>
+          <p className="text-sm font-bold text-amber-300">{t("unpublishedChanges")}</p>
           <button
             type="button"
             onClick={handlePublish}
