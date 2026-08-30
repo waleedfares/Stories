@@ -669,14 +669,11 @@ export interface MenuUpdate {
   is_available?: boolean
 }
 
-/**
- * Persists an edited menu row from the kitchen dashboard.
- */
-export async function updateMenuItem(
+async function callUpdateMenuItemRpc(
   pin: string,
   id: string,
   updates: MenuUpdate,
-): Promise<MutationResult> {
+): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: GENERIC_ERROR }
   const { error } = await supabase.rpc("update_menu_item_secure", {
     p_pin: pin,
@@ -693,7 +690,35 @@ export async function updateMenuItem(
     p_modifiers: updates.modifiers,
   })
   if (error) return { ok: false, error: error.message }
+  return { ok: true }
+}
+
+/**
+ * Persists an edited menu row from the kitchen dashboard.
+ * Marks menuDirty for manual Publish (image/title etc).
+ */
+export async function updateMenuItem(
+  pin: string,
+  id: string,
+  updates: MenuUpdate,
+): Promise<MutationResult> {
+  const res = await callUpdateMenuItemRpc(pin, id, updates)
+  if (!res.ok) return res
   return mutationSuccess(pin, id)
+}
+
+/**
+ * Persists an edited menu row without marking dirty — used for availability auto-publish to avoid flicker.
+ */
+export async function updateMenuItemAuto(
+  pin: string,
+  id: string,
+  updates: MenuUpdate,
+): Promise<MutationResult> {
+  const res = await callUpdateMenuItemRpc(pin, id, updates)
+  if (!res.ok) return res
+  // no markMenuDirty — caller will auto-publish via publishMenuJsonForIds
+  return { ok: true }
 }
 
 /**

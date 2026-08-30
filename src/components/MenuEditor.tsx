@@ -3,7 +3,7 @@ import type { ChangeEvent, ReactNode } from "react"
 import { ArrowLeft, Check, Edit3, Loader2, Plus, Power, Search, Trash2, UploadCloud, X } from "lucide-react"
 import { useLang } from "../lang-context"
 import { kitchenStrings } from "../kitchen-i18n"
-import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty } from "../lib/supabase"
+import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, updateMenuItemAuto, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
 import { blobToDataUrl, compressImage, MAX_BASE64_BYTES } from "../lib/images"
@@ -602,10 +602,17 @@ function ItemEditModal({
         is_available: form.isAvailable,
         modifiers: form.modifiers,
       }
+      const hasImageChangeForSave = !!stagedImage
+      const hasAvailabilityChangeForSave =
+        mode !== "create" &&
+        (form.isAvailable !== (item.isAvailable !== false) ||
+          JSON.stringify(windows) !== JSON.stringify(item.notServedWindows ?? []))
       const res =
         mode === "create"
           ? await insertMenuItem(pin, { id: item.id, category: form.category, ...fields })
-          : await updateMenuItem(pin, item.id, fields)
+          : hasAvailabilityChangeForSave
+            ? await updateMenuItemAuto(pin, item.id, fields)
+            : await updateMenuItem(pin, item.id, fields)
       if (res.warning) {
         setSaveError(res.warning)
         if (uploadedPath) await deleteStorageObject(uploadedPath)
@@ -1150,7 +1157,7 @@ function ItemCard({
           logError(e, "menu-editor preserve-base64-toggle")
         }
       }
-      const res = await updateMenuItem(pin, item.id, {
+      const res = await updateMenuItemAuto(pin, item.id, {
         title_en: item.title.en,
         title_ar: item.title.ar,
         description_en: item.description.en,
@@ -1460,23 +1467,6 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold uppercase tracking-[0.2em] text-gold">{t("menuEditor")}</h2>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handlePublish}
-            disabled={publishing}
-            className={
-              "flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all " +
-              (publishSuccess
-                ? "bg-emerald-500 text-white"
-                : menuDirty
-                  ? "bg-amber-500 text-bg shadow-[0_0_16px_rgba(245,158,11,0.35)] animate-pulse"
-                  : "bg-surface border border-border text-muted active:bg-surface-2") +
-              (publishing ? " opacity-70" : "")
-            }
-          >
-            {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : publishSuccess ? <Check className="h-4 w-4" /> : <UploadCloud className="h-4 w-4" />}
-            {publishing ? t("publishing") : publishSuccess ? t("published") : menuDirty ? t("publishPending") : t("publish")}
-          </button>
           <button
             type="button"
             onClick={() => setAddingCategory(true)}
