@@ -3,7 +3,7 @@ import type { ChangeEvent, ReactNode } from "react"
 import { ArrowLeft, Check, Edit3, Loader2, Plus, Power, Search, Trash2, UploadCloud, X } from "lucide-react"
 import { useLang } from "../lang-context"
 import { kitchenStrings } from "../kitchen-i18n"
-import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys } from "../lib/supabase"
+import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, buildPublicImageUrl, queryKeys, publishMenuJson, isMenuDirty } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
 import { blobToDataUrl, compressImage, MAX_BASE64_BYTES } from "../lib/images"
@@ -1278,6 +1278,10 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
   const [catError, setCatError] = useState<string | null>(null)
   const [publishWarning, setPublishWarning] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
+  const [menuDirty, setMenuDirty] = useState<boolean>(() => isMenuDirty())
+  const [publishing, setPublishing] = useState(false)
+  const [publishError, setPublishError] = useState<string | null>(null)
+  const [publishSuccess, setPublishSuccess] = useState(false)
 
   const load = useCallback(() => {
     fetchMenu(true)
@@ -1306,6 +1310,44 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
     window.addEventListener("menu-export-warning", onPublishWarning)
     return () => window.removeEventListener("menu-export-warning", onPublishWarning)
   }, [])
+
+  useEffect(() => {
+    function onDirty(event: Event) {
+      const detail = (event as CustomEvent<boolean>).detail
+      setMenuDirty(typeof detail === "boolean" ? detail : isMenuDirty())
+    }
+    window.addEventListener("menu-dirty", onDirty as EventListener)
+    // initial sync from localStorage
+    setMenuDirty(isMenuDirty())
+    return () => window.removeEventListener("menu-dirty", onDirty as EventListener)
+  }, [])
+
+  async function handlePublish() {
+    setPublishError(null)
+    setPublishing(true)
+    try {
+      const pin = sessionStorage.getItem("kitchenPin")
+      if (!pin) {
+        setPublishError("Session expired. Please log in again.")
+        return
+      }
+      const res = await publishMenuJson(pin)
+      if (res.ok) {
+        setMenuDirty(false)
+        setPublishSuccess(true)
+        setPublishWarning(null)
+        setPublishError(null)
+        setTimeout(() => setPublishSuccess(false), 2000)
+        queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+      } else {
+        setPublishError(res.error ?? "Publish failed")
+      }
+    } catch (e) {
+      setPublishError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setPublishing(false)
+    }
+  }
 
   async function handleDeleteCategory(id: string) {
     setCatError(null)
@@ -1395,9 +1437,27 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-6">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold uppercase tracking-[0.2em] text-gold">{t("menuEditor")}</h2>
-<div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handlePublish}
+            disabled={publishing}
+            className={
+              "flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all " +
+              (publishSuccess
+                ? "bg-emerald-500 text-white"
+                : menuDirty
+                  ? "bg-amber-500 text-bg shadow-[0_0_16px_rgba(245,158,11,0.35)] animate-pulse"
+                  : "bg-surface border border-border text-muted active:bg-surface-2") +
+              (publishing ? " opacity-70" : "")
+            }
+            title={t("publishHint")}
+          >
+            {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : publishSuccess ? <Check className="h-4 w-4" /> : <UploadCloud className="h-4 w-4" />}
+            {publishing ? t("publishing") : publishSuccess ? t("published") : menuDirty ? t("publishPending") : t("publish")}
+          </button>
           <button
             type="button"
             onClick={() => setAddingCategory(true)}
@@ -1459,6 +1519,38 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
             aria-label={t("close")}
           >
             <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {publishError && (
+        <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3">
+          <p className="text-sm font-semibold text-red-400">{publishError}</p>
+          <button
+            type="button"
+            onClick={() => setPublishError(null)}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface text-muted active:bg-surface-2"
+            aria-label={t("close")}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {menuDirty && !publishWarning && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+          <div>
+            <p className="text-sm font-bold text-amber-300">{t("unpublishedChanges")}</p>
+            <p className="mt-1 text-xs text-amber-200/80">{t("publishHint")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handlePublish}
+            disabled={publishing}
+            className="flex items-center gap-2 rounded-full bg-amber-500 px-5 py-2.5 text-sm font-bold text-bg transition-colors active:bg-amber-600 disabled:opacity-60"
+          >
+            {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
+            {publishing ? t("publishing") : t("publish")}
           </button>
         </div>
       )}

@@ -117,4 +117,10 @@ export const kitchenStrings = {
   passphraseUpdateFailed: { en: "Failed to update passphrase. Check current passphrase.", ar: "فشل تحديث عبارة المرور. تحقق من عبارة المرور الحالية." },
   incorrectCurrentPassphrase: { en: "Incorrect current passphrase", ar: "عبارة المرور الحالية غير صحيحة" },
   connectionLost: { en: "Connection lost — reconnecting...", ar: "فُقد الاتصال — جارٍ إعادة الاتصال..." },
+  publish: { en: "Publish", ar: "نشر" },
+  publishPending: { en: "Publish pending", ar: "النشر معلق" },
+  published: { en: "Published", ar: "تم النشر" },
+  publishing: { en: "Publishing…", ar: "جارٍ النشر…" },
+  unpublishedChanges: { en: "Unpublished changes — tap Publish to update customers", ar: "تغييرات غير منشورة — اضغط نشر لتحديث العملاء" },
+  publishHint: { en: "Edits save instantly to database. Publish repacks 1.6MB menu.json once.", ar: "التعديلات تُحفظ فورًا. النشر يعيد حزم 1.6 ميجا مرة واحدة." },
 } as const

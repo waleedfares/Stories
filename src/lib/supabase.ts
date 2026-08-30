@@ -324,6 +324,35 @@ function dispatchMenuPublishWarning(message: string | null) {
   window.dispatchEvent(new CustomEvent("menu-export-warning", { detail: message }))
 }
 
+function markMenuDirty() {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem("menuDirty", "1")
+    window.dispatchEvent(new CustomEvent("menu-dirty", { detail: true }))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearMenuDirty() {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.removeItem("menuDirty")
+    window.dispatchEvent(new CustomEvent("menu-dirty", { detail: false }))
+    dispatchMenuPublishWarning(null)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isMenuDirty(): boolean {
+  try {
+    return typeof window !== "undefined" && localStorage.getItem("menuDirty") === "1"
+  } catch {
+    return false
+  }
+}
+
 export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error?: string }> {
   try {
     const response = await fetch("/r2/export-menu", {
@@ -337,7 +366,7 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
-    dispatchMenuPublishWarning(null)
+    clearMenuDirty()
     return { ok: true }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
@@ -346,13 +375,11 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
   }
 }
 
-async function mutationSuccess(pin: string): Promise<MutationResult> {
-  const publish = await publishMenuJson(pin)
-  if (publish.ok) return { ok: true }
-  return {
-    ok: true,
-    warning: `Saved in Supabase, but menu.json was not republished: ${publish.error ?? GENERIC_ERROR}`,
-  }
+async function mutationSuccess(_pin: string): Promise<MutationResult> {
+  // Option A: decouple save from publish — save succeeds instantly, publish is on-demand.
+  // This cuts Supabase SELECT egress from N*1.6MB per edit to 1.6MB per Publish tap.
+  markMenuDirty()
+  return { ok: true }
 }
 
 /**
