@@ -61,23 +61,28 @@ export default function App() {
     document.documentElement.dir = dir
   }, [lang, dir])
 
-  const trimmedQuery = query.trim().toLowerCase()
-  const isSearching = trimmedQuery.length > 0
+  function normalizeSearchText(value: string): string {
+    return value
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim()
+  }
+
+  const normalizedQuery = normalizeSearchText(query)
+  const isSearching = normalizedQuery.length > 0
   const activeCatId = activeCat || menuData?.categories[0]?.id || ""
 
   const visibleItems = useMemo(() => {
     let list: MenuItem[]
     if (isSearching) {
-      const q = query.trim()
-      list = (menuData?.menu ?? []).filter(
-        (i) =>
-          i.title[lang].includes(q) ||
-          i.title.en.toLowerCase().includes(trimmedQuery) ||
-          i.title.ar.includes(q) ||
-          i.description[lang].toLowerCase().includes(trimmedQuery) ||
-          i.description.en.toLowerCase().includes(trimmedQuery) ||
-          i.description.ar.includes(q),
-      )
+      const queryWords = normalizedQuery.split(" ").filter(Boolean)
+      list = (menuData?.menu ?? []).filter((i) => {
+        // Title-only search: matches bilingual titles regardless of selected language
+        const titleText = normalizeSearchText(`${i.title.en} ${i.title.ar}`)
+        return queryWords.every((word) => titleText.includes(word))
+      })
     } else {
       list = (menuData?.menu ?? []).filter((i) => i.category === activeCatId)
     }
@@ -88,7 +93,7 @@ export default function App() {
       if (aTime !== bTime) return aTime - bTime
       return a.id.localeCompare(b.id)
     })
-  }, [isSearching, trimmedQuery, query, lang, activeCatId, menuData])
+  }, [isSearching, normalizedQuery, activeCatId, menuData])
 
   const activeLabel = menuData?.categories.find((c) => c.id === activeCatId)?.label[lang]
 

@@ -1358,16 +1358,8 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
           .filter((m) => {
             if (m.category !== c.id) return false
             if (queryWords.length === 0) return true
-            const itemText = [
-              m.id,
-              m.title.en,
-              m.title.ar,
-              m.description.en,
-              m.description.ar,
-              m.tag?.en ?? "",
-              m.tag?.ar ?? "",
-              String(m.price),
-            ].join(" ")
+            // Title-only search (bilingual): no description/tag/price/id
+            const itemText = [m.title.en, m.title.ar].join(" ")
             const normalizedItemText = normalizeSearchText(itemText)
             return queryWords.every((word) => normalizedItemText.includes(word))
           })
