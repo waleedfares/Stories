@@ -245,6 +245,34 @@ function normalizePublishedMenu(data: unknown): MenuData {
           ? row.unavailableDates.map(String)
           : []
 
+        // Prefer inline base64 (imageBase64) — fallback to R2 URL via image. Support both
+        // 1) new explicit imageBase64 field and 2) legacy overloaded image=data URL (pre-b26d887 compat).
+        const rawImage = typeof row.image === "string" ? row.image : undefined
+        const rawBase64 =
+          typeof (row as { imageBase64?: unknown }).imageBase64 === "string"
+            ? String((row as { imageBase64?: unknown }).imageBase64)
+            : typeof (row as { image_base64?: unknown }).image_base64 === "string"
+              ? String((row as { image_base64?: unknown }).image_base64)
+              : undefined
+        let image: string | undefined
+        let imageBase64: string | undefined
+        if (rawBase64 && rawBase64.trim().startsWith("data:image/")) {
+          imageBase64 = rawBase64.trim()
+          // keep R2 URL in image for fallback; if image itself is data URL also treat as base64
+          if (rawImage && rawImage.trim().startsWith("data:image/")) {
+            image = rawImage.trim()
+          } else if (rawImage) {
+            image = publicImageUrl(rawImage)
+          } else {
+            image = imageBase64
+          }
+        } else if (rawImage && rawImage.trim().startsWith("data:image/")) {
+          imageBase64 = rawImage.trim()
+          image = rawImage.trim()
+        } else if (rawImage) {
+          image = publicImageUrl(rawImage)
+        }
+
         return {
           id: String(row.id ?? ""),
           category: String(row.category ?? ""),
@@ -257,7 +285,8 @@ function normalizePublishedMenu(data: unknown): MenuData {
             ar: String(description.ar ?? ""),
           },
           price: Number(row.price ?? 0),
-          image: typeof row.image === "string" ? publicImageUrl(row.image) : undefined,
+          image,
+          imageBase64,
           tag: tag ? { en: String(tag.en ?? ""), ar: String(tag.ar ?? "") } : undefined,
           modifiers: Array.isArray(row.modifiers) ? row.modifiers as ModifierGroup[] : [],
           notServedWindows,
