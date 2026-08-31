@@ -78,21 +78,9 @@ async function fetchR2ImageBuffer(imagePath: string | null | undefined, r2Public
 }
 
 async function resizeTo400WebP(input: Uint8Array): Promise<Uint8Array> {
-  // Attempt sharp resize 400px Q62 if available (Node CLI)
-  // Edge runtime has no sharp/canvas — fall back to passthrough
-  try {
-    // dynamic import to avoid bundling sharp into edge
-    // @ts-ignore
-    const sharp = await import("sharp").then((m: unknown) => (m as { default?: unknown }).default ?? m).catch(() => null)
-    if (sharp && typeof (sharp as unknown as (b: Uint8Array) => { resize: (o: unknown) => { webp: (o: unknown) => { toBuffer: () => Promise<Uint8Array> } } })(input) === "function") {
-      // @ts-ignore
-      const out = await (sharp as unknown as (buf: Uint8Array) => { resize: (opts: { width: number }) => { webp: (opts: { quality: number }) => { toBuffer: () => Promise<Buffer> } } })(input)
-        .resize({ width: 400 })
-        .webp({ quality: 62 })
-        .toBuffer()
-      return new Uint8Array(out)
-    }
-  } catch {}
+  // Edge runtime: no sharp/canvas — passthrough raw buffer.
+  // CLI resizing (400px Q62) is handled in scripts/export-menu-bundle.ts directly via sharp,
+  // so this shared helper stays edge-safe and never imports native modules (prevents Pages Functions bundling failure).
   return input
 }
 
