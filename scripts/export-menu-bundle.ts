@@ -77,10 +77,14 @@ async function fetchR2ImageBuffer(imagePath: string | null | undefined, r2Public
   }
 }
 
-async function resizeTo400WebP(input: Buffer): Promise<Buffer> {
+async function resizeTo520Avif(input: Buffer): Promise<Buffer> {
   try {
-    // 400w card size — 0.65 quality matches spec, withoutEnlargement keeps small images sharp
-    return await sharp(input).resize({ width: 400, withoutEnlargement: true }).webp({ quality: 65 }).toBuffer()
+    // 520w AVIF — crisp high-density scaling with unsharp masking for food textures
+    return await sharp(input)
+      .resize({ width: 520, withoutEnlargement: true, kernel: "lanczos3" })
+      .sharpen({ sigma: 0.8, m1: 0.5, m2: 1.5 })
+      .avif({ quality: 68, effort: 6 })
+      .toBuffer()
   } catch {
     return input
   }
@@ -144,7 +148,7 @@ async function main() {
 
   console.log(`Found ${menuRows.length} menu rows, ${categories.length} categories`)
 
-  // Per-category sharded build with 400w WebP 0.65
+  // Per-category sharded build with 520w AVIF 0.68 + Sharpen
   const sortedRows = menuRows.slice().sort((a, b) => {
     const aTime = a.created_at ? new Date(a.created_at).getTime() : 0
     const bTime = b.created_at ? new Date(b.created_at).getTime() : 0
@@ -188,7 +192,7 @@ async function main() {
     }
   }
 
-  // Phase 2: resize all to 400w WebP 0.65 (card size)
+  // Phase 2: resize all to 520w AVIF 0.68 + sharpen
   const resizedBuffers: Array<Buffer | null> = new Array(sortedRows.length).fill(null)
   for (let i = 0; i < sortedRows.length; i++) {
     const buf = tempBuffers[i]
@@ -196,7 +200,7 @@ async function main() {
       resizedBuffers[i] = null
       continue
     }
-    resizedBuffers[i] = await resizeTo400WebP(buf)
+    resizedBuffers[i] = await resizeTo520Avif(buf)
   }
 
   // Phase 3: group by category and build shards with per-shard offsets
@@ -320,7 +324,7 @@ async function main() {
   const totalShardKB = Object.values(shards).reduce((s, b) => s + b.length, 0) / 1024
   const packedCount = bundleMenu.filter((m) => (m as { imageLength: number }).imageLength > 0).length
   console.log(`Sync complete: ${bundleMenu.length} items, ${categories.length} categories — ${metaKB} KB + ${totalShardKB.toFixed(0)} KB sharded (${Object.keys(shards).length} shards)`)
-  console.log(`Images processed: ${packedCount} at 400w WebP 65`)
+  console.log(`Images processed: ${packedCount} at 520w AVIF 68`)
   console.log(`Verification complete — sync verified`)
   for (const f of files) {
     const p = path.join(distDir, f.key)

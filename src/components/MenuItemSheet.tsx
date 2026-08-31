@@ -91,7 +91,7 @@ export default function MenuItemSheet({
         {/* Image header */}
         {((item as unknown as { imageUrl?: string }).imageUrl ?? item.imageBase64 ?? item.image) && (
           <div className="relative w-full shrink-0 aspect-[4/3] overflow-hidden bg-zinc-900">
-            <img src={(item as unknown as { imageUrl?: string }).imageUrl ?? item.imageBase64 ?? buildPublicImageUrl(item.image!)} alt={item.title.en} loading="lazy" decoding="async" className="h-full w-full object-cover object-center" />
+            <img src={(item as unknown as { imageUrl?: string }).imageUrl ?? item.imageBase64 ?? buildPublicImageUrl(item.image!)} alt={item.title.en} loading="lazy" decoding="async" className="modal-item-img h-full w-full object-cover object-center" />
             <button
               type="button"
               onClick={onClose}

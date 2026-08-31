@@ -55,7 +55,7 @@ export default function MenuItemCard({
               loading="lazy"
               decoding="async"
               className={
-                "aspect-square w-full object-cover transition-opacity duration-300 group-hover:scale-[1.04] " +
+                "menu-card-img aspect-square w-full object-cover transition-opacity duration-300 group-hover:scale-[1.04] " +
                 (reason ? "opacity-50" : "opacity-0 animate-[fadeIn_300ms_forwards]")
               }
               onLoad={(e) => {

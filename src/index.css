@@ -498,6 +498,14 @@ body {
   padding-top: calc(env(safe-area-inset-top) + 0.5rem);
 }
 
+/* Image sharpness & sub-pixel rendering optimizations */
+.menu-card-img,
+.modal-item-img {
+  image-rendering: -webkit-optimize-contrast;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .menu-cube,
   .animate-menu-card-enter,

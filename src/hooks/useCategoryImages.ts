@@ -4,10 +4,14 @@ import { logError } from "../lib/logger"
 
 function detectMime(slice: ArrayBuffer): string {
   const u8 = new Uint8Array(slice)
+  if (u8.length >= 12 && u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) {
+    const brand = String.fromCharCode(u8[8], u8[9], u8[10], u8[11])
+    if (brand === "avif" || brand === "avis" || brand === "mif1") return "image/avif"
+  }
   if (u8.length >= 4 && u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46) return "image/webp"
   if (u8.length >= 2 && u8[0] === 0xff && u8[1] === 0xd8) return "image/jpeg"
   if (u8.length >= 8 && u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47) return "image/png"
-  return "image/webp"
+  return "image/avif"
 }
 
 export interface UseCategoryImagesState {
