@@ -1,4 +1,4 @@
-import { signedR2Request } from "../_shared/r2-s3"
+import { r2Put, getR2Bucket } from "../_shared/r2-bucket"
 
 const CACHE_CONTROL = "public, max-age=31536000, s-maxage=31536000, immutable"
 const ALLOWED_TYPES = new Set(["image/webp", "image/jpeg", "image/png", "image/gif", "image/avif"])
@@ -53,18 +53,22 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
     const SUPABASE_URL = envValue("SUPABASE_URL", "VITE_SUPABASE_URL")
     const SUPABASE_ANON_KEY = envValue("SUPABASE_ANON_KEY", "VITE_SUPABASE_ANON_KEY")
+    const R2_PUBLIC_URL = envValue("R2_PUBLIC_URL", "VITE_R2_PUBLIC_URL")
+
+    // R2 binding path: if binding exists, no need for S3 keys (0 SigV4 CPU)
+    const hasBinding = Boolean(getR2Bucket(env))
     const R2_ACCOUNT_ID = envValue("R2_ACCOUNT_ID", "VITE_R2_ACCOUNT_ID")
     const R2_ACCESS_KEY_ID = envValue("R2_ACCESS_KEY_ID", "VITE_R2_ACCESS_KEY_ID")
     const R2_SECRET_ACCESS_KEY = envValue("R2_SECRET_ACCESS_KEY", "VITE_R2_SECRET_ACCESS_KEY")
-    const R2_BUCKET = envValue("R2_BUCKET_NAME", "VITE_R2_BUCKET_NAME") || "menu-images"
-    const R2_PUBLIC_URL = envValue("R2_PUBLIC_URL", "VITE_R2_PUBLIC_URL")
 
     const missing: string[] = []
     if (!SUPABASE_URL) missing.push("SUPABASE_URL")
     if (!SUPABASE_ANON_KEY) missing.push("SUPABASE_ANON_KEY")
-    if (!R2_ACCOUNT_ID) missing.push("R2_ACCOUNT_ID")
-    if (!R2_ACCESS_KEY_ID) missing.push("R2_ACCESS_KEY_ID")
-    if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
+    if (!hasBinding) {
+      if (!R2_ACCOUNT_ID) missing.push("R2_ACCOUNT_ID (or add R2 binding MENU_BUCKET)")
+      if (!R2_ACCESS_KEY_ID) missing.push("R2_ACCESS_KEY_ID")
+      if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
+    }
     if (missing.length > 0) {
       return json({ error: `Missing env vars: ${missing.join(", ")}` }, 500)
     }
@@ -115,23 +119,14 @@ export const onRequestPost: PagesFunction = async (context) => {
 
     const arrayBuffer = await file.arrayBuffer()
 
-    const response = await signedR2Request({
-      accountId: R2_ACCOUNT_ID,
-      accessKeyId: R2_ACCESS_KEY_ID,
-      secretAccessKey: R2_SECRET_ACCESS_KEY,
-      bucket: R2_BUCKET,
-    }, {
-      method: "PUT",
-      key: objectKey,
-      body: arrayBuffer,
+    // Prefer R2 binding (0 SigV4 CPU) — critical for 10ms limit. Falls back to SigV4.
+    const putRes = await r2Put(env, objectKey, arrayBuffer, {
       contentType,
       cacheControl: CACHE_CONTROL,
     })
 
-    const responseText = await response.text()
-
-    if (!response.ok) {
-      return json({ error: `R2 upload failed`, status: response.status, detail: responseText.slice(0, 500) }, 500)
+    if (!putRes.ok) {
+      return json({ error: `R2 upload failed`, status: putRes.status, detail: putRes.error?.slice(0, 500) }, 500)
     }
 
     const publicUrl = R2_PUBLIC_URL ? `${R2_PUBLIC_URL.replace(/\/+$/, "")}/${objectKey}` : undefined

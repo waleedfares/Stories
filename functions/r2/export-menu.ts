@@ -1,6 +1,6 @@
 import { formatMenuPayload, type CategoryRow, type MenuRow } from "../_shared/menu-json"
-import { buildMenuBin, buildSplitBundle } from "../_shared/menu-bundle"
-import { signedR2Request } from "../_shared/r2-s3"
+import { buildSplitBundle } from "../_shared/menu-bundle"
+import { r2Put } from "../_shared/r2-bucket"
 
 const MENU_CACHE_CONTROL = "public, max-age=0, must-revalidate"
 const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
@@ -55,19 +55,26 @@ export const onRequestPost: PagesFunction = async (context) => {
     const SUPABASE_URL = envValue(env, "SUPABASE_URL", "VITE_SUPABASE_URL")
     const SUPABASE_ANON_KEY = envValue(env, "SUPABASE_ANON_KEY", "VITE_SUPABASE_ANON_KEY")
     const SUPABASE_SERVICE_ROLE_KEY = envValue(env, "SUPABASE_SERVICE_ROLE_KEY", "VITE_SUPABASE_SERVICE_ROLE_KEY")
-    const R2_ACCOUNT_ID = envValue(env, "R2_ACCOUNT_ID", "VITE_R2_ACCOUNT_ID")
-    const R2_ACCESS_KEY_ID = envValue(env, "R2_ACCESS_KEY_ID", "VITE_R2_ACCESS_KEY_ID")
-    const R2_SECRET_ACCESS_KEY = envValue(env, "R2_SECRET_ACCESS_KEY", "VITE_R2_SECRET_ACCESS_KEY")
     const R2_BUCKET = envValue(env, "R2_BUCKET_NAME", "VITE_R2_BUCKET_NAME") || "menu-images"
     const R2_PUBLIC_URL = envValue(env, "R2_PUBLIC_URL", "VITE_R2_PUBLIC_URL")
 
     const missing: string[] = []
     if (!SUPABASE_URL) missing.push("SUPABASE_URL")
     if (!SUPABASE_ANON_KEY && !SUPABASE_SERVICE_ROLE_KEY) missing.push("SUPABASE_ANON_KEY or SUPABASE_SERVICE_ROLE_KEY")
-    if (!R2_ACCOUNT_ID) missing.push("R2_ACCOUNT_ID")
-    if (!R2_ACCESS_KEY_ID) missing.push("R2_ACCESS_KEY_ID")
-    if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
     if (!R2_PUBLIC_URL) missing.push("R2_PUBLIC_URL")
+    // R2 binding check: if no binding, require S3 keys (fallback path)
+    const hasBinding = Boolean(
+      (env["MENU_BUCKET"] && typeof env["MENU_BUCKET"] === "object" && "put" in (env["MENU_BUCKET"] as Record<string, unknown>)) ||
+      (env["MENU_IMAGES"] && typeof env["MENU_IMAGES"] === "object" && "put" in (env["MENU_IMAGES"] as Record<string, unknown>))
+    )
+    if (!hasBinding) {
+      const R2_ACCOUNT_ID = envValue(env, "R2_ACCOUNT_ID", "VITE_R2_ACCOUNT_ID")
+      const R2_ACCESS_KEY_ID = envValue(env, "R2_ACCESS_KEY_ID", "VITE_R2_ACCESS_KEY_ID")
+      const R2_SECRET_ACCESS_KEY = envValue(env, "R2_SECRET_ACCESS_KEY", "VITE_R2_SECRET_ACCESS_KEY")
+      if (!R2_ACCOUNT_ID) missing.push("R2_ACCOUNT_ID (or add R2 binding MENU_BUCKET)")
+      if (!R2_ACCESS_KEY_ID) missing.push("R2_ACCESS_KEY_ID")
+      if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
+    }
     if (missing.length > 0) return json({ error: `Missing env vars: ${missing.join(", ")}` }, 500)
 
     const verifyKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY
@@ -94,7 +101,9 @@ export const onRequestPost: PagesFunction = async (context) => {
     // Incremental publish (Option D): if dirtyIds provided (1-100) we fetch existing menu.json from R2 (free) + only dirty rows from Supabase (~12KB per item vs 1.6MB full)
     let categories: CategoryRow[]
     let payload: ReturnType<typeof formatMenuPayload>
-    let incremental = false
+    // Keep full rows for split reuse to avoid duplicate fetch (saves ~50% CPU on full publish path)
+    let fullCategories: CategoryRow[] | null = null
+    let fullRows: MenuRow[] | null = null
 
     if (dirtyIds.length > 0) {
       // Try incremental: fetch fresh categories (small) + existing R2 bundle + dirty rows
@@ -153,7 +162,6 @@ export const onRequestPost: PagesFunction = async (context) => {
             categories: categories.map((row) => ({ id: row.id, label: { en: row.label_en, ar: row.label_ar } })),
             menu: mergedMenu as ReturnType<typeof formatMenuPayload>["menu"],
           }
-          incremental = true
           console.log(`menu.json incremental: ${dirtyIds.length} dirty, ${dirtyRows.length} fetched, ${payload.menu.length} total (Supabase ~${JSON.stringify(dirtyRows).length / 1024 | 0}KB vs 1.6MB full)`)
         } else {
           throw new Error("existing menu.json missing or invalid — fallback to full")
@@ -170,6 +178,8 @@ export const onRequestPost: PagesFunction = async (context) => {
           }).then((response) => readJson<MenuRow[]>(response)),
         ])
         categories = cats
+        fullCategories = cats
+        fullRows = rows
         payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
         console.log(
           `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
@@ -186,6 +196,8 @@ export const onRequestPost: PagesFunction = async (context) => {
         }).then((response) => readJson<MenuRow[]>(response)),
       ])
       categories = cats
+      fullCategories = cats
+      fullRows = rows
       payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
       console.log(
         `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
@@ -193,96 +205,59 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     const bodyBytes = new TextEncoder().encode(JSON.stringify(payload))
-    const uploadRes = await signedR2Request({
-      accountId: R2_ACCOUNT_ID,
-      accessKeyId: R2_ACCESS_KEY_ID,
-      secretAccessKey: R2_SECRET_ACCESS_KEY,
-      bucket: R2_BUCKET,
-    }, {
-      method: "PUT",
-      key: "menu.json",
-      body: bodyBytes.buffer.slice(bodyBytes.byteOffset, bodyBytes.byteOffset + bodyBytes.byteLength),
+    const menuJsonPut = await r2Put(env, "menu.json", bodyBytes, {
       contentType: "application/json",
       cacheControl: MENU_CACHE_CONTROL,
     })
 
-    if (!uploadRes.ok) {
-      const detail = await uploadRes.text()
-      return json({ error: "R2 menu export failed", status: uploadRes.status, detail: detail.slice(0, 500) }, 500)
+    if (!menuJsonPut.ok) {
+      return json({ error: "R2 menu export failed", status: menuJsonPut.status, detail: menuJsonPut.error?.slice(0, 500) }, 500)
     }
 
-    // — Publish split artifacts: menu-meta.json + images.bin (plus legacy menu.bin for migration)
+    // — Publish split artifacts: menu-meta.json + images.bin
     // Must not fail menu.json on split errors
+    // CPU OPTIMIZATION: reuse already-fetched rows for split when available (saves duplicate fetch + JSON.parse for full publish path)
     let menuMetaUrl: string | null = null
     let imagesBinUrl: string | null = null
-    let menuBinUrl: string | null = null
-    let menuBinError: string | null = null
     let splitError: string | null = null
     try {
-      // For split we always do full rebuild (imageOffset is 0-indexed relative to images.bin start)
-      const [sCats, sRows] = await Promise.all([
-        fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
-        fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
-      ])
+      let sCats: CategoryRow[]
+      let sRows: MenuRow[]
+      if (fullCategories && fullRows) {
+        // Reuse full fetch from menu.json phase — zero extra Supabase I/O/CPU
+        sCats = fullCategories
+        sRows = fullRows
+      } else {
+        // Incremental path: need full rows for correct imageOffset (0-indexed relative to images.bin start)
+        // This is the only extra fetch; previously we fetched twice (now once)
+        ;[sCats, sRows] = await Promise.all([
+          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
+          fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
+        ])
+      }
       const { metaJson, imagesBytes } = await buildSplitBundle(sCats, sRows, R2_PUBLIC_URL)
 
       // upload menu-meta.json (lightweight, must-revalidate)
       const metaBytes = new TextEncoder().encode(metaJson)
-      const metaUpload = await signedR2Request({
-        accountId: R2_ACCOUNT_ID,
-        accessKeyId: R2_ACCESS_KEY_ID,
-        secretAccessKey: R2_SECRET_ACCESS_KEY,
-        bucket: R2_BUCKET,
-      }, {
-        method: "PUT",
-        key: "menu-meta.json",
-        body: metaBytes.buffer.slice(metaBytes.byteOffset, metaBytes.byteOffset + metaBytes.byteLength) as ArrayBuffer,
+      const metaUpload = await r2Put(env, "menu-meta.json", metaBytes, {
         contentType: "application/json",
         cacheControl: MENU_CACHE_CONTROL,
       })
-      if (!metaUpload.ok) throw new Error(`R2 menu-meta.json upload failed ${metaUpload.status} ${await metaUpload.text().catch(() => "")}`.slice(0, 500))
+      if (!metaUpload.ok) throw new Error(`R2 menu-meta.json upload failed ${metaUpload.status} ${metaUpload.error ?? ""}`.slice(0, 500))
       menuMetaUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu-meta.json`
 
       // upload images.bin (raw packed, no header, must-revalidate per spec)
-      const imagesUpload = await signedR2Request({
-        accountId: R2_ACCOUNT_ID,
-        accessKeyId: R2_ACCESS_KEY_ID,
-        secretAccessKey: R2_SECRET_ACCESS_KEY,
-        bucket: R2_BUCKET,
-      }, {
-        method: "PUT",
-        key: "images.bin",
-        body: imagesBytes.buffer.slice(imagesBytes.byteOffset, imagesBytes.byteOffset + imagesBytes.byteLength) as ArrayBuffer,
+      const imagesUpload = await r2Put(env, "images.bin", imagesBytes, {
         contentType: "application/octet-stream",
         cacheControl: MENU_CACHE_CONTROL,
       })
-      if (!imagesUpload.ok) throw new Error(`R2 images.bin upload failed ${imagesUpload.status} ${await imagesUpload.text().catch(() => "")}`.slice(0, 500))
+      if (!imagesUpload.ok) throw new Error(`R2 images.bin upload failed ${imagesUpload.status} ${imagesUpload.error ?? ""}`.slice(0, 500))
       imagesBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/images.bin`
 
-      // keep legacy menu.bin for zero-downtime migration
-      try {
-        const { bytes: binBytes } = await buildMenuBin(sCats, sRows, R2_PUBLIC_URL)
-        const binUpload = await signedR2Request({
-          accountId: R2_ACCOUNT_ID,
-          accessKeyId: R2_ACCESS_KEY_ID,
-          secretAccessKey: R2_SECRET_ACCESS_KEY,
-          bucket: R2_BUCKET,
-        }, {
-          method: "PUT",
-          key: "menu.bin",
-          body: binBytes.buffer.slice(binBytes.byteOffset, binBytes.byteOffset + binBytes.byteLength) as ArrayBuffer,
-          contentType: "application/octet-stream",
-          cacheControl: MENU_CACHE_CONTROL,
-        })
-        if (binUpload.ok) menuBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.bin`
-        console.log(`Dual+split publish: menu.json ${payload.menu.length} items + meta ${metaBytes.length}B + images ${imagesBytes.length}B + legacy ${binBytes.length}B`)
-      } catch (e) {
-        console.error("legacy menu.bin publish failed (non-fatal):", e instanceof Error ? e.message : String(e))
-      }
+      console.log(`Split publish: menu.json ${payload.menu.length} items + meta ${metaBytes.length}B + images ${imagesBytes.length}B (reused=${Boolean(fullRows)})`)
     } catch (e) {
       splitError = e instanceof Error ? e.message : String(e)
       console.error("split publish failed (menu.json remains ok):", splitError)
-      menuBinError = splitError
     }
 
     return json({
@@ -291,8 +266,8 @@ export const onRequestPost: PagesFunction = async (context) => {
       menuJsonUrl: `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`,
       menuMetaUrl,
       imagesBinUrl,
-      menuBinUrl,
-      menuBinError,
+      menuBinUrl: null,
+      menuBinError: null,
       splitError,
       categories: payload.categories.length,
       items: payload.menu.length,

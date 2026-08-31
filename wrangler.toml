@@ -1,0 +1,39 @@
+# Cloudflare Pages Functions — R2 Binding Configuration
+# Purpose: Eliminate manual SigV4 (~40% CPU) to stay under 10ms Free limit.
+# Without this binding, functions fall back to signedR2Request (_shared/r2-s3.ts:60) which costs ~16 crypto.subtle ops per publish.
+#
+# For Cloudflare Pages (dashboard):
+#   Dashboard → Workers & Pages → stories-resto-cafe → Settings → Functions → R2 Bucket Bindings
+#   Add binding: Variable name = MENU_BUCKET  |  R2 bucket = menu-images
+#   (Also add MENU_IMAGES as alias for compatibility — helper checks both)
+#   Save + Redeploy
+#
+# For Wrangler local dev (optional):
+#   wrangler pages dev dist --r2=menu-images
+#   or: wrangler dev --r2 MENU_BUCKET=menu-images
+
+name = "stories-resto-cafe"
+type = "javascript"
+compatibility_date = "2024-11-01"
+
+# R2 Bucket Binding — native API, 0 SigV4 CPU (critical for 10ms Free limit)
+# Variable MENU_BUCKET is checked in functions/_shared/r2-bucket.ts:12
+[[r2_buckets]]
+binding = "MENU_BUCKET"
+bucket_name = "menu-images"
+
+# Alias — some Pages setups use MENU_IMAGES, helper checks both
+[[r2_buckets]]
+binding = "MENU_IMAGES"
+bucket_name = "menu-images"
+
+[vars]
+# Public URL still required for building absolute URLs in responses
+# Set in Pages → Settings → Environment Variables (not in this file):
+#   VITE_R2_PUBLIC_URL = https://pub-673fc54195824933884d028194ebe1ca.r2.dev
+#   VITE_R2_BUCKET_NAME = menu-images
+#   SUPABASE_URL / VITE_SUPABASE_URL
+#   SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY
+#   SUPABASE_SERVICE_ROLE_KEY (server-only, never VITE_ prefix)
+# Fallback SigV4 keys (only needed if NOT using R2 binding):
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY

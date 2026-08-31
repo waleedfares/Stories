@@ -1,4 +1,4 @@
-import { signedR2Request } from "../_shared/r2-s3"
+import { r2Delete, getR2Bucket } from "../_shared/r2-bucket"
 
 export const onRequestPost: PagesFunction = async (context) => {
   try {
@@ -21,17 +21,20 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
     const SUPABASE_URL = envValue("SUPABASE_URL", "VITE_SUPABASE_URL")
     const SUPABASE_ANON_KEY = envValue("SUPABASE_ANON_KEY", "VITE_SUPABASE_ANON_KEY")
+
+    const hasBinding = Boolean(getR2Bucket(env))
     const R2_ACCOUNT_ID = envValue("R2_ACCOUNT_ID", "VITE_R2_ACCOUNT_ID") || ""
     const R2_ACCESS_KEY_ID = envValue("R2_ACCESS_KEY_ID", "VITE_R2_ACCESS_KEY_ID") || ""
     const R2_SECRET_ACCESS_KEY = envValue("R2_SECRET_ACCESS_KEY", "VITE_R2_SECRET_ACCESS_KEY") || ""
-    const R2_BUCKET = envValue("R2_BUCKET_NAME", "VITE_R2_BUCKET_NAME") || "menu-images"
 
     const missing: string[] = []
     if (!SUPABASE_URL) missing.push("SUPABASE_URL")
     if (!SUPABASE_ANON_KEY) missing.push("SUPABASE_ANON_KEY")
-    if (!R2_ACCOUNT_ID) missing.push("R2_ACCOUNT_ID")
-    if (!R2_ACCESS_KEY_ID) missing.push("R2_ACCESS_KEY_ID")
-    if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
+    if (!hasBinding) {
+      if (!R2_ACCOUNT_ID) missing.push("R2_ACCOUNT_ID (or add R2 binding MENU_BUCKET)")
+      if (!R2_ACCESS_KEY_ID) missing.push("R2_ACCESS_KEY_ID")
+      if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
+    }
     if (missing.length > 0) {
       return new Response(JSON.stringify({ error: `Missing env vars: ${missing.join(", ")}` }), {
         status: 500,
@@ -58,19 +61,12 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     const objectKey = key.replace(/^\/+/, "")
-    const response = await signedR2Request({
-      accountId: R2_ACCOUNT_ID,
-      accessKeyId: R2_ACCESS_KEY_ID,
-      secretAccessKey: R2_SECRET_ACCESS_KEY,
-      bucket: R2_BUCKET,
-    }, {
-      method: "DELETE",
-      key: objectKey,
-    })
 
-    if (!response.ok && response.status !== 204) {
-      const text = await response.text()
-      return new Response(JSON.stringify({ error: `Delete failed: ${response.status} ${text}` }), {
+    // Prefer R2 binding (0 SigV4 CPU) — critical for 10ms limit
+    const delRes = await r2Delete(env, objectKey)
+
+    if (!delRes.ok && delRes.status !== 204) {
+      return new Response(JSON.stringify({ error: `Delete failed: ${delRes.status} ${delRes.error ?? ""}` }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
       })
