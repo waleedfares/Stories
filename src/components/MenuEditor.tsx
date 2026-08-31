@@ -1549,7 +1549,7 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
       {publishSuccess && (
         <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
           <p className="text-sm font-semibold text-emerald-300">
-            {lang === "ar" ? "تم نشر menu.json و menu.bin بنجاح — العملاء سيرون التحديث فورًا" : "Published menu.json and menu.bin successfully — customers will see the update immediately"}
+            {lang === "ar" ? "تم النشر بنجاح — سيرى العملاء التحديث فورًا" : "Published successfully — customers will see the update immediately"}
           </p>
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-500/20 text-emerald-300">
             <Check className="h-4 w-4" />

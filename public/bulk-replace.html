@@ -112,7 +112,7 @@
 
   <!-- Save All -->
   <div class="card-brutal">
-    <div class="card-title">SAVE ALL <span class="pill-brutal warn" style="font-size:10px">STAGED LOCAL UNTIL SAVE ALL → 1× PUT R2/menu.json + menu.bin</span></div>
+    <div class="card-title">SAVE ALL <span class="pill-brutal warn" style="font-size:10px">STAGED LOCAL UNTIL SAVE ALL</span></div>
     <div class="progress" style="margin:12px 0"><div id="progressBar"></div></div>
     <div class="row">
       <button class="btn-brutal" id="btnSaveAll" disabled>Save All (0 staged)</button>
@@ -514,22 +514,19 @@ async function saveAll(startFrom = resumeIndex){
   saveStatus.textContent = `UPLOADS DONE: ${total - failed.length}/${total}`;
   if(total - failed.length > 0){
     publishBox.style.display="block";
-    publishBox.textContent = "PUBLISHING R2/menu.json (1×) VIA POST /r2/export-menu ...";
-    log(`Publishing via ${getCfg().pages}/r2/export-menu`);
+    publishBox.textContent = "Publishing...";
+    log(`Publishing...`);
     try{
       const pubRes = await fetch(`${getCfg().pages}/r2/export-menu`,{method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({pin: getCfg().pin})});
       const pubData = await pubRes.json().catch(()=>null);
       if(!pubRes.ok || !pubData?.ok){
-        const err = pubData?.error || `Publish failed ${pubRes.status}`;
-        publishBox.className="notice err"; publishBox.textContent = `PUBLISH FAILED: ${err}`;
-        log(`Publish failed: ${err}`);
+        const err = pubData?.error || `Publish failed`;
+        publishBox.className="notice err"; publishBox.textContent = `Publish failed`;
+        log(`Publish failed`);
       } else {
         publishBox.className="notice info"; publishBox.style.background="#dcfce7";
-        const jsonUrl = pubData.menuJsonUrl || pubData.publicUrl || (getCfg().r2 + "/menu.json");
-        const binUrl = pubData.menuBinUrl || (getCfg().r2 + "/menu.bin");
-        const binNote = pubData.menuBinError ? ` (menu.bin: ${pubData.menuBinError})` : ` + ${binUrl}`;
-        publishBox.textContent = `PUBLISHED: ${pubData.categories} CATEGORIES, ${pubData.items} ITEMS → ${jsonUrl}${binNote}`;
-        log(`Published OK: ${JSON.stringify(pubData)} (menu.json + menu.bin)`);
+        publishBox.textContent = `Published successfully — ${pubData.items} items`;
+        log(`Published successfully`);
         if(pendingDeletes.length){
           log(`Deleting ${pendingDeletes.length} old images...`);
           for(const {oldPath, id} of pendingDeletes){

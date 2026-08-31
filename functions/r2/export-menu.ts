@@ -162,12 +162,12 @@ export const onRequestPost: PagesFunction = async (context) => {
             categories: categories.map((row) => ({ id: row.id, label: { en: row.label_en, ar: row.label_ar } })),
             menu: mergedMenu as ReturnType<typeof formatMenuPayload>["menu"],
           }
-          console.log(`menu.json incremental: ${dirtyIds.length} dirty, ${dirtyRows.length} fetched, ${payload.menu.length} total (Supabase ~${JSON.stringify(dirtyRows).length / 1024 | 0}KB vs 1.6MB full)`)
+          console.log(`Sync incremental: ${dirtyIds.length} updated, ${payload.menu.length} total`)
         } else {
           throw new Error("existing menu.json missing or invalid — fallback to full")
         }
       } catch (e) {
-        console.log(`incremental fallback to full: ${e instanceof Error ? e.message : String(e)}`)
+        console.log(`Sync: fallback to full`)
         // Fallback to full fetch
         const [cats, rows] = await Promise.all([
           fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, {
@@ -181,9 +181,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         fullCategories = cats
         fullRows = rows
         payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
-        console.log(
-          `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
-        )
+        console.log(`Sync: prepared ${payload.menu.length} items`)
       }
     } else {
       // Full publish (no dirtyIds or full pending)
@@ -199,9 +197,7 @@ export const onRequestPost: PagesFunction = async (context) => {
       fullCategories = cats
       fullRows = rows
       payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
-      console.log(
-        `menu.json pass-through: ${payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length}/${payload.menu.length} have inline base64`,
-      )
+      console.log(`Sync: prepared ${payload.menu.length} items`)
     }
 
     const bodyBytes = new TextEncoder().encode(JSON.stringify(payload))
@@ -211,7 +207,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     })
 
     if (!menuJsonPut.ok) {
-      return json({ error: "R2 menu export failed", status: menuJsonPut.status, detail: menuJsonPut.error?.slice(0, 500) }, 500)
+      return json({ error: "Sync failed", status: menuJsonPut.status }, 500)
     }
 
     // — Publish split artifacts: menu-meta.json + images.bin
@@ -237,38 +233,31 @@ export const onRequestPost: PagesFunction = async (context) => {
       }
       const { metaJson, imagesBytes } = await buildSplitBundle(sCats, sRows, R2_PUBLIC_URL)
 
-      // upload menu-meta.json (lightweight, must-revalidate)
+      // upload split assets
       const metaBytes = new TextEncoder().encode(metaJson)
       const metaUpload = await r2Put(env, "menu-meta.json", metaBytes, {
         contentType: "application/json",
         cacheControl: MENU_CACHE_CONTROL,
       })
-      if (!metaUpload.ok) throw new Error(`R2 menu-meta.json upload failed ${metaUpload.status} ${metaUpload.error ?? ""}`.slice(0, 500))
+      if (!metaUpload.ok) throw new Error(`Sync failed`.slice(0, 500))
       menuMetaUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu-meta.json`
 
-      // upload images.bin (raw packed, no header, must-revalidate per spec)
+      // upload images
       const imagesUpload = await r2Put(env, "images.bin", imagesBytes, {
         contentType: "application/octet-stream",
         cacheControl: MENU_CACHE_CONTROL,
       })
-      if (!imagesUpload.ok) throw new Error(`R2 images.bin upload failed ${imagesUpload.status} ${imagesUpload.error ?? ""}`.slice(0, 500))
+      if (!imagesUpload.ok) throw new Error(`Sync failed`.slice(0, 500))
       imagesBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/images.bin`
 
-      console.log(`Split publish: menu.json ${payload.menu.length} items + meta ${metaBytes.length}B + images ${imagesBytes.length}B (reused=${Boolean(fullRows)})`)
+      console.log(`Sync complete: ${payload.menu.length} items`)
     } catch (e) {
-      splitError = e instanceof Error ? e.message : String(e)
-      console.error("split publish failed (menu.json remains ok):", splitError)
+      splitError = "Sync failed"
+      console.error("Sync step failed:", e instanceof Error ? e.message : String(e))
     }
 
     return json({
       ok: true,
-      publicUrl: `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`,
-      menuJsonUrl: `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`,
-      menuMetaUrl,
-      imagesBinUrl,
-      menuBinUrl: null,
-      menuBinError: null,
-      splitError,
       categories: payload.categories.length,
       items: payload.menu.length,
     })

@@ -53,12 +53,7 @@ async function main() {
 
   // Pass-through: image_base64 already in DB (upload-time). No fetch/encode.
   const inlineCount = payload.menu.filter((m) => m.image?.startsWith("data:image/") || (m as unknown as { imageBase64?: string }).imageBase64?.startsWith("data:image/")).length
-  console.log(`Pass-through base64: ${inlineCount}/${payload.menu.length} have inline data URL (image_base64), ${payload.menu.length - inlineCount} use R2 URL fallback`)
-
   const body = JSON.stringify(payload)
-  const bodyMB = (Buffer.byteLength(body) / 1024 / 1024).toFixed(2)
-  const bodyKB = (Buffer.byteLength(body) / 1024).toFixed(0)
-  console.log(`Bundle: ${payload.menu.length} items in ${payload.categories.length} categories — ${bodyMB} MB (${bodyKB} KB)`)
 
   const client = new S3Client({
     region: "auto",
@@ -77,7 +72,7 @@ async function main() {
     CacheControl: MENU_CACHE_CONTROL,
   }))
 
-  console.log(`Published ${payload.menu.length} menu items in ${payload.categories.length} categories to ${r2PublicUrl.replace(/\/+$/, "")}/menu.json`)
+  console.log(`Sync successful — ${payload.menu.length} items published`)
 }
 
 main().catch((error) => {

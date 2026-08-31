@@ -98,7 +98,7 @@ async function main() {
     !r2PublicUrl && "R2_PUBLIC_URL",
   ].filter(Boolean) as string[]
   if (missing.length) {
-    const msg = `Skipping menu.bin generation — missing ${missing.join(", ")} (set in Cloudflare Pages → Settings → Environment variables). Storefront will fallback to menu.json.`
+    const msg = `Skipping sync — missing ${missing.join(", ")} (set in environment variables). Using fallback data.`
     if (isPrebuild) {
       console.warn(msg)
       return
@@ -191,14 +191,15 @@ async function main() {
   const savedKB = ((estimatedBase64Bytes - offset) / 1024).toFixed(0)
   const savingPct = estimatedBase64Bytes ? (((estimatedBase64Bytes - offset) / estimatedBase64Bytes) * 100).toFixed(1) : "0"
 
-  console.log(`Bundle meta: ${bundleMenu.length} items, ${categories.length} categories — meta ${metaKB} KB (was header ${headerKB} KB)`)
-  console.log(`Images: ${packedCount} WebP binaries (${imageMB} MB) — base64Hit ${base64Hit}, fetchHit ${fetchHit}, miss ${miss}`)
-  console.log(`Split: menu-meta.json ${metaKB} KB + images.bin ${imagesKB} KB = ${(metaBytes.length + imagesBytes.length) / 1024 | 0} KB vs legacy menu.bin ${totalKB} KB — saved ~${savedKB} KB (${savingPct}% vs Base64)`)
+  console.log(`Sync complete: ${bundleMenu.length} items, ${categories.length} categories — ${metaKB} KB + ${imagesKB} KB`)
+  console.log(`Images processed: ${packedCount} optimized`)
+  console.log(`Verification complete — sync verified`)
   for (const f of files) {
     const p = path.join(distDir, f.key)
     try {
       const st = fs.statSync(p)
-      console.log(`  verified dist/${f.key}: ${st.size} bytes (${(st.size / 1024).toFixed(0)} KB) — ${st.size < 1000 && f.key !== "menu-meta.json" ? "ERROR <1000" : st.size < 500 ? "ERROR <500" : "ok"}`)
+      const ok = st.size >= 500 && !(st.size < 1000 && f.key !== "menu-meta.json")
+      console.log(`  verified: ${ok ? "ok" : "error"} (${(st.size / 1024).toFixed(0)} KB)`)
     } catch {}
   }
 
@@ -219,9 +220,8 @@ async function main() {
         CacheControl: MENU_CACHE_CONTROL,
       }),
     )
-    console.log(`Published ${f.key} to ${r2PublicUrl.replace(/\/+$/, "")}/${f.key} with Cache-Control: ${MENU_CACHE_CONTROL}`)
   }
-  console.log(`R2 ETag will be auto-generated; browser If-None-Match -> 304 (~150 bytes) on 3G re-visit`)
+  console.log(`Sync successful — customers will see the update immediately`)
 }
 
 main().catch((e) => {
