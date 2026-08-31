@@ -8,6 +8,7 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  assetsInclude: ["**/*.bin"],
   resolve: {
     alias: {
       "@": path.resolve(rootDir, "./src"),

@@ -36,9 +36,9 @@ export default function MenuItemCard({
       style={{ "--menu-card-delay": animationDelay } as CSSProperties}
       className="animate-menu-card-enter group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-gold/15 bg-surface/60 text-start transition-colors active:scale-[0.98]"
     >
-      {(item.imageBase64 ?? item.image) ? (
+      {((item as unknown as { imageUrl?: string }).imageUrl ?? item.imageBase64 ?? item.image) ? (
         <img
-          src={item.imageBase64 ?? buildPublicImageUrl(item.image!)}
+          src={(item as unknown as { imageUrl?: string }).imageUrl ?? item.imageBase64 ?? buildPublicImageUrl(item.image!)}
           alt={item.title.en}
           loading="lazy"
           decoding="async"

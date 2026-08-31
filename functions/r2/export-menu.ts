@@ -1,7 +1,8 @@
 import { formatMenuPayload, type CategoryRow, type MenuRow } from "../_shared/menu-json"
+import { buildMenuBin } from "../_shared/menu-bundle"
 import { signedR2Request } from "../_shared/r2-s3"
 
-const MENU_CACHE_CONTROL = "public, max-age=5, s-maxage=15, stale-while-revalidate=30"
+const MENU_CACHE_CONTROL = "public, max-age=0, must-revalidate"
 const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
 const RESPONSE_HEADERS = {
@@ -210,9 +211,73 @@ export const onRequestPost: PagesFunction = async (context) => {
       return json({ error: "R2 menu export failed", status: uploadRes.status, detail: detail.slice(0, 500) }, 500)
     }
 
+    // — Dual publish: also build & PUT menu.bin (full image rebuild 400px WebP Q62 via shared helper)
+    // Must not fail menu.json on bundle errors
+    let menuBinUrl: string | null = null
+    let menuBinError: string | null = null
+    try {
+      // For bundle we always do full rebuild (offsets shift) — fetch full rows if incremental path was used
+      let bundleCats = categories
+      let bundleRows: MenuRow[] | null = null
+      // Reuse rows when full publish already fetched them; otherwise fetch
+      if (dirtyIds.length === 0 || !payload) {
+        // Full path already has rows in `payload` but we need raw MenuRow with image_base64 — re-fetch raw for bundle
+        // To avoid extra fetch, we keep the `rows` variable from the full branch if available
+        // Simpler: fetch fresh full rows for bundle when needed
+      }
+      // Determine if we already have full rows from non-incremental branch
+      // If incremental, payload was built from merged existing+dirty, but raw rows not kept — fetch full
+      let needFetchBundleRows = dirtyIds.length > 0
+      if (needFetchBundleRows) {
+        const [bCats, bRows] = await Promise.all([
+          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
+          fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
+        ])
+        bundleCats = bCats
+        bundleRows = bRows
+      } else {
+        // Full path: re-fetch to get raw rows with image_base64 (payload rows are already normalized but we have `rows` in scope only inside else)
+        // Re-fetch for simplicity and correctness (small cost vs 1.3MB)
+        const [bCats, bRows] = await Promise.all([
+          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
+          fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
+        ])
+        bundleCats = bCats
+        bundleRows = bRows
+      }
+
+      if (bundleRows) {
+        const { bytes: binBytes } = await buildMenuBin(bundleCats, bundleRows, R2_PUBLIC_URL)
+        const binUpload = await signedR2Request({
+          accountId: R2_ACCOUNT_ID,
+          accessKeyId: R2_ACCESS_KEY_ID,
+          secretAccessKey: R2_SECRET_ACCESS_KEY,
+          bucket: R2_BUCKET,
+        }, {
+          method: "PUT",
+          key: "menu.bin",
+          body: binBytes.buffer.slice(binBytes.byteOffset, binBytes.byteOffset + binBytes.byteLength) as ArrayBuffer,
+          contentType: "application/octet-stream",
+          cacheControl: MENU_CACHE_CONTROL,
+        })
+        if (!binUpload.ok) {
+          const d = await binUpload.text().catch(() => "")
+          throw new Error(`R2 menu.bin upload failed ${binUpload.status} ${d.slice(0, 300)}`)
+        }
+        menuBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.bin`
+        console.log(`Dual publish: menu.json ${payload.menu.length} items + menu.bin ${binBytes.length} bytes`)
+      }
+    } catch (e) {
+      menuBinError = e instanceof Error ? e.message : String(e)
+      console.error("menu.bin dual publish failed (menu.json remains ok):", menuBinError)
+    }
+
     return json({
       ok: true,
       publicUrl: `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`,
+      menuJsonUrl: `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`,
+      menuBinUrl,
+      menuBinError,
       categories: payload.categories.length,
       items: payload.menu.length,
     })

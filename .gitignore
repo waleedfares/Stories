@@ -17,6 +17,10 @@ node_modules
 dist/
 supabase/.temp/
 
+# generated binary bundle (built via prebuild → R2 + public copy, do not commit 1.3MB)
+public/menu.bin
+dist/menu.bin
+
 # kilo tool state
 .kilo/
 .freebuff/

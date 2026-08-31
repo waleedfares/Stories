@@ -112,7 +112,7 @@
 
   <!-- Save All -->
   <div class="card-brutal">
-    <div class="card-title">SAVE ALL <span class="pill-brutal warn" style="font-size:10px">STAGED LOCAL UNTIL SAVE ALL → 1× PUT R2/menU.json</span></div>
+    <div class="card-title">SAVE ALL <span class="pill-brutal warn" style="font-size:10px">STAGED LOCAL UNTIL SAVE ALL → 1× PUT R2/menu.json + menu.bin</span></div>
     <div class="progress" style="margin:12px 0"><div id="progressBar"></div></div>
     <div class="row">
       <button class="btn-brutal" id="btnSaveAll" disabled>Save All (0 staged)</button>
@@ -525,8 +525,11 @@ async function saveAll(startFrom = resumeIndex){
         log(`Publish failed: ${err}`);
       } else {
         publishBox.className="notice info"; publishBox.style.background="#dcfce7";
-        publishBox.textContent = `PUBLISHED: ${pubData.categories} CATEGORIES, ${pubData.items} ITEMS → ${pubData.publicUrl || (getCfg().r2 + "/menu.json")}`;
-        log(`Published OK: ${JSON.stringify(pubData)}`);
+        const jsonUrl = pubData.menuJsonUrl || pubData.publicUrl || (getCfg().r2 + "/menu.json");
+        const binUrl = pubData.menuBinUrl || (getCfg().r2 + "/menu.bin");
+        const binNote = pubData.menuBinError ? ` (menu.bin: ${pubData.menuBinError})` : ` + ${binUrl}`;
+        publishBox.textContent = `PUBLISHED: ${pubData.categories} CATEGORIES, ${pubData.items} ITEMS → ${jsonUrl}${binNote}`;
+        log(`Published OK: ${JSON.stringify(pubData)} (menu.json + menu.bin)`);
         if(pendingDeletes.length){
           log(`Deleting ${pendingDeletes.length} old images...`);
           for(const {oldPath, id} of pendingDeletes){

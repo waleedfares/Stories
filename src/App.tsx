@@ -4,9 +4,7 @@ import { Search, X } from "lucide-react"
 import type { Lang, MenuItem } from "./types"
 import { LangContext, persistLang, storedLang } from "./lang-context"
 import { strings } from "./i18n"
-import { fetchMenu, queryKeys } from "./lib/supabase"
-import { logError } from "./lib/logger"
-import { useQuery } from "@tanstack/react-query"
+import { useMenuBundle } from "./hooks/useMenuBundle"
 import { useTableSession } from "./hooks/useTableSession"
 import Header from "./components/Header"
 import CategoryNav from "./components/CategoryNav"
@@ -36,22 +34,17 @@ export default function App() {
   // the menu in view-only mode.
   const { canOrder, tableNumber, token, resolving, tokenInvalid, expired } = useTableSession()
 
-  // Menu loads once per page load/refresh only: no focus or reconnect refetches, zero
-  // mid-session R2 reads. Availability is enforced server-side by submit_order_secure,
-  // so a list that went stale mid-visit can never produce an invalid order.
-  const { data: menuData, error: menuError, isLoading } = useQuery({
-    queryKey: [...queryKeys.menu, lang],
-    queryFn: () => fetchMenu({ lang }),
-    staleTime: Infinity,
-    gcTime: 10 * 60 * 1000,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
+  // Single-request Binary Bundle: fetch /menu.bin once, DataView+TextDecoder for header,
+  // immediate text paint, then Blob URL image enrichment. Falls back to menu.json on 404.
+  // No mid-session refetches; availability enforced server-side via submit_order_secure.
+  const { categories: bundleCategories, menu: bundleMenu, loading: bundleLoading, error: bundleError } = useMenuBundle("/menu.bin", { lang })
+  const menuData = bundleCategories.length ? { categories: bundleCategories, menu: bundleMenu } : undefined
+  const isLoading = bundleLoading
+  const menuError = bundleError
 
   useEffect(() => {
     if (menuError) {
-      logError(menuError, "menu-query")
-      setError((menuError instanceof Error ? menuError.message : String(menuError)) || strings.loadError.ar)
+      setError(menuError || strings.loadError.ar)
     }
   }, [menuError])
 
