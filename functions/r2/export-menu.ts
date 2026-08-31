@@ -1,5 +1,5 @@
 import { formatMenuPayload, type CategoryRow, type MenuRow } from "../_shared/menu-json"
-import { buildMenuBin } from "../_shared/menu-bundle"
+import { buildMenuBin, buildSplitBundle } from "../_shared/menu-bundle"
 import { signedR2Request } from "../_shared/r2-s3"
 
 const MENU_CACHE_CONTROL = "public, max-age=0, must-revalidate"
@@ -211,43 +211,57 @@ export const onRequestPost: PagesFunction = async (context) => {
       return json({ error: "R2 menu export failed", status: uploadRes.status, detail: detail.slice(0, 500) }, 500)
     }
 
-    // — Dual publish: also build & PUT menu.bin (full image rebuild 400px WebP Q62 via shared helper)
-    // Must not fail menu.json on bundle errors
+    // — Publish split artifacts: menu-meta.json + images.bin (plus legacy menu.bin for migration)
+    // Must not fail menu.json on split errors
+    let menuMetaUrl: string | null = null
+    let imagesBinUrl: string | null = null
     let menuBinUrl: string | null = null
     let menuBinError: string | null = null
+    let splitError: string | null = null
     try {
-      // For bundle we always do full rebuild (offsets shift) — fetch full rows if incremental path was used
-      let bundleCats = categories
-      let bundleRows: MenuRow[] | null = null
-      // Reuse rows when full publish already fetched them; otherwise fetch
-      if (dirtyIds.length === 0 || !payload) {
-        // Full path already has rows in `payload` but we need raw MenuRow with image_base64 — re-fetch raw for bundle
-        // To avoid extra fetch, we keep the `rows` variable from the full branch if available
-        // Simpler: fetch fresh full rows for bundle when needed
-      }
-      // Determine if we already have full rows from non-incremental branch
-      // If incremental, payload was built from merged existing+dirty, but raw rows not kept — fetch full
-      let needFetchBundleRows = dirtyIds.length > 0
-      if (needFetchBundleRows) {
-        const [bCats, bRows] = await Promise.all([
-          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
-          fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
-        ])
-        bundleCats = bCats
-        bundleRows = bRows
-      } else {
-        // Full path: re-fetch to get raw rows with image_base64 (payload rows are already normalized but we have `rows` in scope only inside else)
-        // Re-fetch for simplicity and correctness (small cost vs 1.3MB)
-        const [bCats, bRows] = await Promise.all([
-          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
-          fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
-        ])
-        bundleCats = bCats
-        bundleRows = bRows
-      }
+      // For split we always do full rebuild (imageOffset is 0-indexed relative to images.bin start)
+      const [sCats, sRows] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
+        fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
+      ])
+      const { metaJson, imagesBytes } = await buildSplitBundle(sCats, sRows, R2_PUBLIC_URL)
 
-      if (bundleRows) {
-        const { bytes: binBytes } = await buildMenuBin(bundleCats, bundleRows, R2_PUBLIC_URL)
+      // upload menu-meta.json (lightweight, must-revalidate)
+      const metaBytes = new TextEncoder().encode(metaJson)
+      const metaUpload = await signedR2Request({
+        accountId: R2_ACCOUNT_ID,
+        accessKeyId: R2_ACCESS_KEY_ID,
+        secretAccessKey: R2_SECRET_ACCESS_KEY,
+        bucket: R2_BUCKET,
+      }, {
+        method: "PUT",
+        key: "menu-meta.json",
+        body: metaBytes.buffer.slice(metaBytes.byteOffset, metaBytes.byteOffset + metaBytes.byteLength) as ArrayBuffer,
+        contentType: "application/json",
+        cacheControl: MENU_CACHE_CONTROL,
+      })
+      if (!metaUpload.ok) throw new Error(`R2 menu-meta.json upload failed ${metaUpload.status} ${await metaUpload.text().catch(() => "")}`.slice(0, 500))
+      menuMetaUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu-meta.json`
+
+      // upload images.bin (raw packed, no header, must-revalidate per spec)
+      const imagesUpload = await signedR2Request({
+        accountId: R2_ACCOUNT_ID,
+        accessKeyId: R2_ACCESS_KEY_ID,
+        secretAccessKey: R2_SECRET_ACCESS_KEY,
+        bucket: R2_BUCKET,
+      }, {
+        method: "PUT",
+        key: "images.bin",
+        body: imagesBytes.buffer.slice(imagesBytes.byteOffset, imagesBytes.byteOffset + imagesBytes.byteLength) as ArrayBuffer,
+        contentType: "application/octet-stream",
+        cacheControl: MENU_CACHE_CONTROL,
+      })
+      if (!imagesUpload.ok) throw new Error(`R2 images.bin upload failed ${imagesUpload.status} ${await imagesUpload.text().catch(() => "")}`.slice(0, 500))
+      imagesBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/images.bin`
+
+      // keep legacy menu.bin for zero-downtime migration
+      try {
+        const { bytes: binBytes } = await buildMenuBin(sCats, sRows, R2_PUBLIC_URL)
         const binUpload = await signedR2Request({
           accountId: R2_ACCOUNT_ID,
           accessKeyId: R2_ACCESS_KEY_ID,
@@ -260,24 +274,26 @@ export const onRequestPost: PagesFunction = async (context) => {
           contentType: "application/octet-stream",
           cacheControl: MENU_CACHE_CONTROL,
         })
-        if (!binUpload.ok) {
-          const d = await binUpload.text().catch(() => "")
-          throw new Error(`R2 menu.bin upload failed ${binUpload.status} ${d.slice(0, 300)}`)
-        }
-        menuBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.bin`
-        console.log(`Dual publish: menu.json ${payload.menu.length} items + menu.bin ${binBytes.length} bytes`)
+        if (binUpload.ok) menuBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.bin`
+        console.log(`Dual+split publish: menu.json ${payload.menu.length} items + meta ${metaBytes.length}B + images ${imagesBytes.length}B + legacy ${binBytes.length}B`)
+      } catch (e) {
+        console.error("legacy menu.bin publish failed (non-fatal):", e instanceof Error ? e.message : String(e))
       }
     } catch (e) {
-      menuBinError = e instanceof Error ? e.message : String(e)
-      console.error("menu.bin dual publish failed (menu.json remains ok):", menuBinError)
+      splitError = e instanceof Error ? e.message : String(e)
+      console.error("split publish failed (menu.json remains ok):", splitError)
+      menuBinError = splitError
     }
 
     return json({
       ok: true,
       publicUrl: `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`,
       menuJsonUrl: `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`,
+      menuMetaUrl,
+      imagesBinUrl,
       menuBinUrl,
       menuBinError,
+      splitError,
       categories: payload.categories.length,
       items: payload.menu.length,
     })

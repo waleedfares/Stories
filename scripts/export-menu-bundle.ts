@@ -4,7 +4,7 @@ import dotenv from "dotenv"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { buildMenuBin } from "../functions/_shared/menu-bundle"
+import { buildMenuBin, buildSplitBundle } from "../functions/_shared/menu-bundle"
 
 dotenv.config()
 
@@ -137,74 +137,90 @@ async function main() {
 
   console.log(`Found ${menuRows.length} menu rows, ${categories.length} categories`)
 
-  // Use shared helper — single source of truth for binary layout (400px WebP Q62 via sharp when available)
-  const { bytes, headerLen, totalLen, index: bundleIndex, stats } = await buildMenuBin(
+  // Split build: menu-meta.json (lightweight) + images.bin (raw, no header) + legacy menu.bin kept during migration
+  const {
+    metaJson,
+    metaBytes,
+    imagesBytes,
+    index: bundleIndex,
+    stats,
+  } = await buildSplitBundle(
+    categories as unknown as import("../functions/_shared/menu-json").CategoryRow[],
+    menuRows as unknown as import("../functions/_shared/menu-json").MenuRow[],
+    r2PublicUrl,
+  )
+  // Keep legacy monolithic for fallback verification
+  const { bytes, headerLen, totalLen } = await buildMenuBin(
     categories as unknown as import("../functions/_shared/menu-json").CategoryRow[],
     menuRows as unknown as import("../functions/_shared/menu-json").MenuRow[],
     r2PublicUrl,
   )
   const out = Buffer.from(bytes)
   const { base64Hit, fetchHit, miss } = stats
-  const offset = totalLen - 4 - headerLen
+  const offset = imagesBytes.length
   const bundleMenu = bundleIndex.menu
   if (miss === 0 && fetchHit === 0) console.log(`Decoded ${base64Hit}/${menuRows.length} from image_base64 (zero network hop)`)
   else console.log(`Decoded ${base64Hit} from image_base64, fetchHit ${fetchHit}, miss ${miss}`)
 
-  // Output to dist/menu.bin AND public/menu.bin
-  // dist is .gitignored and wiped by `vite build` on Cloudflare Pages — public is the Vite static source
-  // Writing to both guarantees local dist + Pages deploy both contain menu.bin, preventing 900B HTML fallback
+  // Output to dist/ and public/ (dist wiped by vite, public is source) — keep legacy menu.bin + new split files
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
   const distDir = path.join(rootDir, "dist")
   const publicDir = path.join(rootDir, "public")
   fs.mkdirSync(distDir, { recursive: true })
   fs.mkdirSync(publicDir, { recursive: true })
-  const distPath = path.join(distDir, "menu.bin")
-  const publicPath = path.join(publicDir, "menu.bin")
-  fs.writeFileSync(distPath, out)
-  fs.writeFileSync(publicPath, out)
 
-  const headerKB = (headerLen / 1024).toFixed(1)
+  const files: Array<{ key: string; body: Uint8Array; contentType: string }> = [
+    { key: "menu.bin", body: out, contentType: "application/octet-stream" },
+    { key: "menu-meta.json", body: metaBytes, contentType: "application/json" },
+    { key: "images.bin", body: imagesBytes, contentType: "application/octet-stream" },
+  ]
+  for (const f of files) {
+    fs.writeFileSync(path.join(distDir, f.key), f.body)
+    fs.writeFileSync(path.join(publicDir, f.key), f.body)
+  }
+
+  const headerKB = (metaBytes.length / 1024).toFixed(1)
   const imageMB = (offset / 1024 / 1024).toFixed(2)
   const totalMB = (totalLen / 1024 / 1024).toFixed(2)
   const totalKB = (totalLen / 1024).toFixed(0)
-  const distPathRel = path.relative(rootDir, distPath)
-  const publicPathRel = path.relative(rootDir, publicPath)
+  const metaKB = (metaBytes.length / 1024).toFixed(1)
+  const imagesKB = (imagesBytes.length / 1024).toFixed(0)
 
-  // Estimate Base64 inflation saving (33% + data URL prefix per image)
   const packedCount = bundleMenu.filter((m) => m.imageLength > 0).length
   const estimatedBase64Bytes = Math.ceil(offset * 1.33) + packedCount * 23
   const savedKB = ((estimatedBase64Bytes - offset) / 1024).toFixed(0)
   const savingPct = estimatedBase64Bytes ? (((estimatedBase64Bytes - offset) / estimatedBase64Bytes) * 100).toFixed(1) : "0"
 
-  console.log(`Bundle index: ${bundleMenu.length} items, ${categories.length} categories — header ${headerKB} KB`)
+  console.log(`Bundle meta: ${bundleMenu.length} items, ${categories.length} categories — meta ${metaKB} KB (was header ${headerKB} KB)`)
   console.log(`Images: ${packedCount} WebP binaries (${imageMB} MB) — base64Hit ${base64Hit}, fetchHit ${fetchHit}, miss ${miss}`)
-  console.log(`menu.bin: ${totalMB} MB (${totalKB} KB) at ${distPath} [${distPathRel}] + ${publicPath} [${publicPathRel}] — saved ~${savedKB} KB (${savingPct}% vs Base64)`)
-  // Verify both files actually on disk for routing sanity
-  for (const p of [distPath, publicPath]) {
+  console.log(`Split: menu-meta.json ${metaKB} KB + images.bin ${imagesKB} KB = ${(metaBytes.length + imagesBytes.length) / 1024 | 0} KB vs legacy menu.bin ${totalKB} KB — saved ~${savedKB} KB (${savingPct}% vs Base64)`)
+  for (const f of files) {
+    const p = path.join(distDir, f.key)
     try {
       const st = fs.statSync(p)
-      console.log(`  verified ${path.relative(rootDir, p)}: ${st.size} bytes (${(st.size / 1024).toFixed(0)} KB) — ${st.size < 1000 ? "ERROR <1000" : "ok"}`)
+      console.log(`  verified dist/${f.key}: ${st.size} bytes (${(st.size / 1024).toFixed(0)} KB) — ${st.size < 1000 && f.key !== "menu-meta.json" ? "ERROR <1000" : st.size < 500 ? "ERROR <500" : "ok"}`)
     } catch {}
   }
 
-  // Upload to R2 alongside menu.json with must-revalidate (306? spec: public, max-age=0, must-revalidate + ETag)
+  // Upload to R2 (all three) with must-revalidate
   const client = new S3Client({
     region: "auto",
     endpoint: `https://${r2AccountId}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId: r2AccessKeyId, secretAccessKey: r2SecretAccessKey },
   })
 
-  await client.send(
-    new PutObjectCommand({
-      Bucket: r2Bucket,
-      Key: "menu.bin",
-      Body: out,
-      ContentType: "application/octet-stream",
-      CacheControl: MENU_CACHE_CONTROL,
-    }),
-  )
-
-  console.log(`Published menu.bin to ${r2PublicUrl.replace(/\/+$/, "")}/menu.bin with Cache-Control: ${MENU_CACHE_CONTROL}`)
+  for (const f of files) {
+    await client.send(
+      new PutObjectCommand({
+        Bucket: r2Bucket,
+        Key: f.key,
+        Body: f.body as unknown as Buffer,
+        ContentType: f.contentType,
+        CacheControl: MENU_CACHE_CONTROL,
+      }),
+    )
+    console.log(`Published ${f.key} to ${r2PublicUrl.replace(/\/+$/, "")}/${f.key} with Cache-Control: ${MENU_CACHE_CONTROL}`)
+  }
   console.log(`R2 ETag will be auto-generated; browser If-None-Match -> 304 (~150 bytes) on 3G re-visit`)
 }
 

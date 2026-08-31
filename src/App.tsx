@@ -4,7 +4,7 @@ import { Search, X } from "lucide-react"
 import type { Lang, MenuItem } from "./types"
 import { LangContext, persistLang, storedLang } from "./lang-context"
 import { strings } from "./i18n"
-import { useMenuBundle } from "./hooks/useMenuBundle"
+import { useSplitMenu } from "./hooks/useSplitMenu"
 import { useTableSession } from "./hooks/useTableSession"
 import Header from "./components/Header"
 import CategoryNav from "./components/CategoryNav"
@@ -34,12 +34,17 @@ export default function App() {
   // the menu in view-only mode.
   const { canOrder, tableNumber, token, resolving, tokenInvalid, expired } = useTableSession()
 
-  // Single-request Binary Bundle: fetch /menu.bin once, DataView+TextDecoder for header,
-  // immediate text paint, then Blob URL image enrichment. Falls back to menu.json on 404.
-  // No mid-session refetches; availability enforced server-side via submit_order_secure.
-  const { categories: bundleCategories, menu: bundleMenu, loading: bundleLoading, error: bundleError } = useMenuBundle("/menu.bin", { lang })
+  // Split-payload: instant text paint (menu-meta.json ~15KB) then parallel images.bin
+  // Phase 1 sets categories/menu text immediately (isTextLoading false), Phase 2 hydrates images in background
+  const {
+    categories: bundleCategories,
+    menu: bundleMenu,
+    isTextLoading,
+    isImagesLoading: _isImagesLoading,
+    error: bundleError,
+  } = useSplitMenu("/menu-meta.json", "/images.bin", { lang })
   const menuData = bundleCategories.length ? { categories: bundleCategories, menu: bundleMenu } : undefined
-  const isLoading = bundleLoading
+  const isLoading = isTextLoading
   const menuError = bundleError
 
   useEffect(() => {
