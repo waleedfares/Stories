@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import type { BundleMenuItem } from "./useMenuBundle"
+import type { BundleMenuItem } from "./useSplitMenu"
 import { logError } from "../lib/logger"
 
 function detectMime(slice: ArrayBuffer): string {
@@ -21,11 +21,41 @@ export interface UseCategoryImagesState {
 }
 
 /**
- * Module-level in-memory cache mapping activeCatId -> Map<itemId, blobUrl>.
- * Persists blob URLs across category switches so switching back triggers
- * zero network requests, zero parsing overhead, and zero image re-renders.
+ * Module-level LRU cache of parsed image shards.
+ *
+ * Keyed by `${catId}|${shardPath}` — the shardPath contains the content hash
+ * (e.g. `images/pizza-2d520b37.bin`), so republished images (new hash in
+ * menu-meta.json) produce a new key and stale blobs can never be served.
+ *
+ * Capped at MAX_CACHED_SHARDS entries; evicted entries have their Blob URLs
+ * revoked to bound memory during extended sessions. The currently displayed
+ * shard map is always touched to most-recently-used before it is shown, so
+ * live images are never revoked by eviction.
  */
+const MAX_CACHED_SHARDS = 4
 const shardBlobCache = new Map<string, Map<string, string>>()
+
+function cacheKey(catId: string, shardPath: string): string {
+  return `${catId}|${shardPath}`
+}
+
+/** Insert/touch a shard map as most-recently-used and revoke+drop entries beyond the cap. */
+function touchCache(key: string, map: Map<string, string>): void {
+  // Map preserves insertion order: delete + set moves the key to the tail (MRU).
+  shardBlobCache.delete(key)
+  shardBlobCache.set(key, map)
+  while (shardBlobCache.size > MAX_CACHED_SHARDS) {
+    const oldestKey = shardBlobCache.keys().next().value
+    if (oldestKey === undefined) break
+    const evicted = shardBlobCache.get(oldestKey)
+    shardBlobCache.delete(oldestKey)
+    if (evicted) {
+      for (const url of evicted.values()) {
+        try { URL.revokeObjectURL(url) } catch {}
+      }
+    }
+  }
+}
 
 /**
  * Per-category shard loader — fetches only active category's images.
@@ -38,8 +68,13 @@ export function useCategoryImages(
   shards: Record<string, string> | undefined,
 ): UseCategoryImagesState {
   const [imageUrls, setImageUrls] = useState<Map<string, string>>(() => {
-    if (activeCatId && shardBlobCache.has(activeCatId)) {
-      return shardBlobCache.get(activeCatId)!
+    // Seed from the LRU cache on mount so a remount doesn't flash the shimmer.
+    if (activeCatId && shards) {
+      const shardPath = shards[activeCatId]
+      if (shardPath) {
+        const cached = shardBlobCache.get(cacheKey(activeCatId, shardPath))
+        if (cached) return cached
+      }
     }
     return new Map()
   })
@@ -58,18 +93,25 @@ export function useCategoryImages(
       return
     }
 
-    // Fast-path: in-memory cache hit
-    if (shardBlobCache.has(activeCatId)) {
-      setImageUrls(shardBlobCache.get(activeCatId)!)
+    const shardPath = shards[activeCatId]
+    if (!shardPath) {
+      // No shard for this category (maybe no images)
+      setImageUrls(new Map())
       setIsLoading(false)
       setError(null)
       return
     }
 
-    const shardPath = shards[activeCatId]
-    if (!shardPath) {
-      // No shard for this category (maybe no images)
-      setImageUrls(new Map())
+    // Cache key includes the shard path (content hash) — republished shards
+    // produce a new key, so stale images are invalidated immediately.
+    const key = cacheKey(activeCatId, shardPath)
+
+    // Fast-path: in-memory cache hit (kept BELOW shardPath resolution so the
+    // key can include the hash)
+    const cached = shardBlobCache.get(key)
+    if (cached) {
+      touchCache(key, cached)
+      setImageUrls(cached)
       setIsLoading(false)
       setError(null)
       return
@@ -118,10 +160,10 @@ export function useCategoryImages(
           map.set(item.id, url)
         }
 
-        // Cache the parsed map
-        if (activeCatId) {
-          shardBlobCache.set(activeCatId, map)
-        }
+        // Commit to the LRU cache — evicts the oldest shard beyond the cap,
+        // revoking its Blob URLs. The committed/displayed map is touched to
+        // MRU, so live images can never be revoked by eviction.
+        touchCache(key, map)
 
         if (cancelled) return
 

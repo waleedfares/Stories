@@ -320,6 +320,35 @@ async function main() {
     fs.writeFileSync(localPath, f.body)
   }
 
+  // ── Prune stale shard files ──
+  // Previous exports leave orphaned images/<catId>-<oldhash>.bin files behind
+  // in public/images and dist/images. Delete every shard-pattern file that is
+  // not part of the current shards map so deploys stop accumulating dead
+  // payloads. Only files matching the strict `<name>-<8 hex>.bin` pattern are
+  // ever touched — unrelated files (logo.png etc.) are never affected.
+  const validShardFiles = new Set(Object.values(shardFilenames))
+  let pruned = 0
+  for (const imagesDir of [path.join(publicDir, "images"), path.join(distDir, "images")]) {
+    let entries: string[] = []
+    try {
+      entries = fs.readdirSync(imagesDir)
+    } catch {
+      continue // directory doesn't exist yet (e.g., dist on a clean checkout)
+    }
+    for (const name of entries) {
+      if (!/^[a-zA-Z0-9_-]+-[0-9a-f]{8}\.bin$/.test(name)) continue
+      if (validShardFiles.has(`images/${name}`)) continue
+      try {
+        fs.unlinkSync(path.join(imagesDir, name))
+        pruned++
+        console.log(`  pruned stale shard: ${path.relative(rootDir, path.join(imagesDir, name))}`)
+      } catch {
+        // Non-fatal — an undeletable file shouldn't fail the export.
+      }
+    }
+  }
+  if (pruned > 0) console.log(`Pruned ${pruned} stale shard file(s)`)
+
   const metaKB = (metaBytes.length / 1024).toFixed(1)
   const totalShardKB = Object.values(shards).reduce((s, b) => s + b.length, 0) / 1024
   const packedCount = bundleMenu.filter((m) => (m as { imageLength: number }).imageLength > 0).length

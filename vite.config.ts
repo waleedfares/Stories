@@ -25,10 +25,11 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes("node_modules")) {
-            if (id.includes("react") || id.includes("@tanstack/react-query") || id.includes("zustand") || id.includes("@supabase/supabase-js")) {
-              return "vendor"
-            }
-            if (id.includes("lucide-react") || id.includes("clsx")) return "vendor"
+            // Staff-only dependencies: only reachable via the lazy StaffApp chunk,
+            // so customers never download them. query-core is react-query's
+            // engine and ships as its own package, hence the broad match.
+            if (id.includes("@tanstack")) return "vendor-staff"
+            return "vendor"
           }
         },
       },

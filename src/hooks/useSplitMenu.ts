@@ -1,9 +1,33 @@
 import { useEffect, useRef, useState } from "react"
 import type { Category, Lang, MenuItem } from "../types"
-import { fetchMenu } from "../lib/supabase"
 import { logError } from "../lib/logger"
 import { strings } from "../i18n"
-import type { BundleIndex, BundleMenuItem } from "../hooks/useMenuBundle"
+
+export interface BundleMenuItem {
+  id: string
+  name: { en: string; ar: string }
+  title: { en: string; ar: string }
+  category_id: string
+  category: string
+  price: number
+  description: { en: string; ar: string }
+  imageOffset: number
+  imageLength: number
+  imageUrl?: string
+  image?: string
+  imageBase64?: string
+  tag?: { en: string; ar: string }
+  modifiers?: unknown
+  notServedWindows?: Array<{ from: string; to: string }>
+  isAvailable?: boolean
+  unavailableDates?: string[]
+  created_at?: string
+}
+
+export interface BundleIndex {
+  categories: Category[]
+  menu: BundleMenuItem[]
+}
 
 function detectMime(slice: ArrayBuffer): string {
   const u8 = new Uint8Array(slice)
@@ -155,6 +179,9 @@ export function useSplitMenu(
         if (cancelled) return
         logError(e, "split meta failed, fallback to menu.json")
         try {
+          // Dynamic import keeps supabase-js (~30KB gz) out of the customer's
+          // initial bundle — it is only needed on this rare fallback path.
+          const { fetchMenu } = await import("../lib/supabase")
           const data = await fetchMenu(opts?.lang ? { lang: opts.lang } : false)
           if (cancelled) return
           setCategories(data.categories)

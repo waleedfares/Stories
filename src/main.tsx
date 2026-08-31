@@ -1,24 +1,13 @@
 import React, { lazy, Suspense } from "react"
 import ReactDOM from "react-dom/client"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import App from "./App"
 import { logError } from "./lib/logger"
 import "./index.css"
 
-const Kitchen = lazy(() => import("./components/Kitchen"))
-const Checkout = lazy(() => import("./components/Checkout"))
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 5 * 60 * 1000, // 5 minutes
-      gcTime: 10 * 60 * 1000,   // 10 minutes (cache time)
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-      retry: 1,
-    },
-  },
-})
+// Staff screens (Kitchen display + Checkout dashboard) and their react-query
+// provider live behind this lazy boundary so @tanstack/react-query and the
+// staff screens never reach the customer bundle.
+const StaffApp = lazy(() => import("./StaffApp"))
 
 const path = window.location.pathname
 const isKitchen = path === "/kitchen"
@@ -67,12 +56,10 @@ function RouteFallback() {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <ErrorBoundary>
-        <Suspense fallback={<RouteFallback />}>
-          {isKitchen ? <Kitchen /> : isCheckout ? <Checkout /> : <App />}
-        </Suspense>
-      </ErrorBoundary>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <Suspense fallback={<RouteFallback />}>
+        {isKitchen || isCheckout ? <StaffApp /> : <App />}
+      </Suspense>
+    </ErrorBoundary>
   </React.StrictMode>,
 )

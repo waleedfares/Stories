@@ -1,4 +1,6 @@
-@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Cormorant+Garamond:wght@500;600;700&family=Noto+Kufi+Arabic:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Shadows+Into+Light&family=Playpen+Sans+Arabic:wght@100..800&display=swap");
+/* Fonts are loaded via <link> tags in index.html (preconnect + stylesheet) —
+   a CSS @import here forced the browser to download this file, parse it, and
+   only THEN discover and fetch the fonts (an extra serial RTT before first paint). */
 @import "tailwindcss";
 
 @theme {
@@ -162,7 +164,9 @@ body {
   opacity: 0;
   animation: menu-card-enter 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
   animation-delay: var(--menu-card-delay, 0ms);
-  will-change: transform, opacity;
+  /* No permanent will-change: the compositor promotes the layer only while
+     the animation runs, then releases it. Permanent promotion on every card
+     caused 60+ simultaneous GPU layers on low-end devices. */
 }
 
 /* ── Shell entrance cascade (A) + micro-polish (E) ── */
@@ -252,7 +256,6 @@ body {
   opacity: 0;
   animation: shell-up 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   animation-delay: var(--shell-delay, 0ms);
-  will-change: transform, opacity;
 }
 
 .animate-shell-fade {
@@ -266,7 +269,6 @@ body {
   transform-origin: left;
   animation: divider-grow 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   animation-delay: var(--shell-delay, 320ms);
-  will-change: transform, opacity;
 }
 [dir="rtl"] .animate-divider-grow {
   transform-origin: right;
@@ -276,21 +278,18 @@ body {
   opacity: 0;
   animation: title-reveal 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   animation-delay: var(--shell-delay, 360ms);
-  will-change: transform, opacity;
 }
 
 .animate-search-reveal {
   opacity: 0;
   animation: search-reveal 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   animation-delay: var(--shell-delay, 240ms);
-  will-change: transform, opacity;
 }
 
 .animate-pill-enter {
   opacity: 0;
   animation: pill-enter 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   animation-delay: var(--pill-delay, 0ms);
-  will-change: transform, opacity;
 }
 
 .animate-shell-blur {
@@ -498,12 +497,12 @@ body {
   padding-top: calc(env(safe-area-inset-top) + 0.5rem);
 }
 
-/* Image sharpness & sub-pixel rendering optimizations */
+/* Image sharpness only — no blanket GPU promotion. translateZ(0)/backface
+   forced a composited layer for EVERY card image (dozens of layers per grid);
+   layers now promote dynamically only while an animation is active. */
 .menu-card-img,
 .modal-item-img {
   image-rendering: -webkit-optimize-contrast;
-  transform: translateZ(0);
-  backface-visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
