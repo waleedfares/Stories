@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import type { BundleMenuItem } from "./useMenuBundle"
 import { logError } from "../lib/logger"
 
@@ -17,8 +17,15 @@ export interface UseCategoryImagesState {
 }
 
 /**
+ * Module-level in-memory cache mapping activeCatId -> Map<itemId, blobUrl>.
+ * Persists blob URLs across category switches so switching back triggers
+ * zero network requests, zero parsing overhead, and zero image re-renders.
+ */
+const shardBlobCache = new Map<string, Map<string, string>>()
+
+/**
  * Per-category shard loader — fetches only active category's images.
- * Simple fetch, no Service Worker, no extra caching.
+ * Uses module-level shardBlobCache to avoid refetching previously visited categories.
  * Shards are `images/<catId>-<hash>.bin` from `menu-meta.json` shards map.
  */
 export function useCategoryImages(
@@ -26,33 +33,41 @@ export function useCategoryImages(
   rawMenu: BundleMenuItem[],
   shards: Record<string, string> | undefined,
 ): UseCategoryImagesState {
-  const [imageUrls, setImageUrls] = useState<Map<string, string>>(new Map())
+  const [imageUrls, setImageUrls] = useState<Map<string, string>>(() => {
+    if (activeCatId && shardBlobCache.has(activeCatId)) {
+      return shardBlobCache.get(activeCatId)!
+    }
+    return new Map()
+  })
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const blobUrlsRef = useRef<string[]>([])
 
   const r2Public = (import.meta.env as unknown as { VITE_R2_PUBLIC_URL?: string }).VITE_R2_PUBLIC_URL?.replace(/\/+$/, "") ?? ""
 
   useEffect(() => {
     let cancelled = false
 
-    // Cleanup previous blob URLs when category changes
-    for (const u of blobUrlsRef.current) {
-      try { URL.revokeObjectURL(u) } catch {}
-    }
-    blobUrlsRef.current = []
-    setImageUrls(new Map())
-    setError(null)
-
     if (!activeCatId || !shards || !rawMenu.length) {
+      setImageUrls(new Map())
       setIsLoading(false)
+      setError(null)
+      return
+    }
+
+    // Fast-path: in-memory cache hit
+    if (shardBlobCache.has(activeCatId)) {
+      setImageUrls(shardBlobCache.get(activeCatId)!)
+      setIsLoading(false)
+      setError(null)
       return
     }
 
     const shardPath = shards[activeCatId]
     if (!shardPath) {
       // No shard for this category (maybe no images)
+      setImageUrls(new Map())
       setIsLoading(false)
+      setError(null)
       return
     }
 
@@ -65,11 +80,15 @@ export function useCategoryImages(
     // Only items of active category that have image data
     const needed = rawMenu.filter((m) => m.category === activeCatId && m.imageLength > 0)
     if (needed.length === 0) {
+      setImageUrls(new Map())
       setIsLoading(false)
+      setError(null)
       return
     }
 
+    setImageUrls(new Map())
     setIsLoading(true)
+    setError(null)
 
     async function load() {
       try {
@@ -81,7 +100,6 @@ export function useCategoryImages(
         if (cancelled) return
         if (buf.byteLength < 10) throw new Error(`shard too small ${buf.byteLength}`)
 
-        const urls: string[] = []
         const map = new Map<string, string>()
         for (const item of needed) {
           const start = item.imageOffset
@@ -93,14 +111,16 @@ export function useCategoryImages(
           const slice = buf.slice(start, end)
           const mime = detectMime(slice)
           const url = URL.createObjectURL(new Blob([slice], { type: mime }))
-          urls.push(url)
           map.set(item.id, url)
         }
-        if (cancelled) {
-          for (const u of urls) try { URL.revokeObjectURL(u) } catch {}
-          return
+
+        // Cache the parsed map
+        if (activeCatId) {
+          shardBlobCache.set(activeCatId, map)
         }
-        blobUrlsRef.current = urls
+
+        if (cancelled) return
+
         setImageUrls(map)
         setIsLoading(false)
       } catch (e) {
@@ -115,22 +135,9 @@ export function useCategoryImages(
 
     return () => {
       cancelled = true
-      for (const u of blobUrlsRef.current) {
-        try { URL.revokeObjectURL(u) } catch {}
-      }
-      blobUrlsRef.current = []
     }
   }, [activeCatId, rawMenu, shards, r2Public])
 
-  // Final cleanup on unmount
-  useEffect(() => {
-    return () => {
-      for (const u of blobUrlsRef.current) {
-        try { URL.revokeObjectURL(u) } catch {}
-      }
-      blobUrlsRef.current = []
-    }
-  }, [])
-
   return { imageUrls, isLoading, error }
 }
+
