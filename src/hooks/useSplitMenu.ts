@@ -21,6 +21,7 @@ export interface UseSplitMenuState {
   categories: Category[]
   menu: (MenuItem & { imageUrl?: string })[]
   rawMenu: BundleMenuItem[]
+  shards?: Record<string, string>
   isTextLoading: boolean
   isImagesLoading: boolean
   loading: boolean // alias for isTextLoading for backward compat
@@ -41,6 +42,7 @@ export function useSplitMenu(
   const [categories, setCategories] = useState<Category[]>([])
   const [rawMenu, setRawMenu] = useState<BundleMenuItem[]>([])
   const [menu, setMenu] = useState<(MenuItem & { imageUrl?: string })[]>([])
+  const [shards, setShards] = useState<Record<string, string> | undefined>(undefined)
   const [isTextLoading, setIsTextLoading] = useState(true)
   const [isImagesLoading, setIsImagesLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -95,9 +97,10 @@ export function useSplitMenu(
           })
         }
         if (!res.ok) throw new Error(`menu-meta.json ${res.status}`)
-        const json = (await res.json()) as BundleIndex
+        const json = (await res.json()) as BundleIndex & { shards?: Record<string, string> }
         if (!json || !Array.isArray(json.categories) || !Array.isArray(json.menu)) throw new Error("Invalid meta index")
         index = json
+        const shardsMap = json.shards
         normCategories = json.categories.filter((c) => c && typeof c.id === "string").map((c) => ({ id: String(c.id), label: { en: String(c.label?.en ?? ""), ar: String(c.label?.ar ?? "") } }))
         normRaw = json.menu.filter((m) => m && typeof m.id === "string").map((m) => {
           const name = (m as unknown as { name?: { en: string; ar: string } }).name ?? (m as unknown as { title?: { en: string; ar: string } }).title ?? { en: "", ar: "" }
@@ -125,6 +128,7 @@ export function useSplitMenu(
         if (cancelled) return
         setCategories(normCategories)
         setRawMenu(normRaw)
+        if (shardsMap) setShards(shardsMap)
         const textOnly = normRaw.map((m) => ({
           id: m.id,
           category: m.category,
@@ -142,6 +146,11 @@ export function useSplitMenu(
         })) as unknown as (MenuItem & { imageUrl?: string; imageLength?: number; imageOffset?: number })[]
         setMenu(textOnly)
         setIsTextLoading(false)
+        // Sharded mode: images are per-category, fetched via useCategoryImages — skip monolithic images.bin
+        if (shardsMap && Object.keys(shardsMap).length > 0) {
+          setIsImagesLoading(false)
+          return
+        }
       } catch (e) {
         if (cancelled) return
         logError(e, "split meta failed, fallback to menu.json")
@@ -281,5 +290,5 @@ export function useSplitMenu(
     }
   }, [resolvedMetaUrl, resolvedImagesUrl, opts?.lang])
 
-  return { categories, menu, rawMenu, isTextLoading, isImagesLoading, loading: isTextLoading, error, fallback }
+  return { categories, menu, rawMenu, shards, isTextLoading, isImagesLoading, loading: isTextLoading, error, fallback }
 }

@@ -1,8 +1,9 @@
 import { formatMenuPayload, type CategoryRow, type MenuRow } from "../_shared/menu-json"
-import { buildSplitBundle } from "../_shared/menu-bundle"
+import { buildShardedBundle } from "../_shared/menu-bundle"
 import { r2Put } from "../_shared/r2-bucket"
 
 const MENU_CACHE_CONTROL = "public, max-age=0, must-revalidate"
+const SHARD_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
 const RESPONSE_HEADERS = {
@@ -210,11 +211,9 @@ export const onRequestPost: PagesFunction = async (context) => {
       return json({ error: "Sync failed", status: menuJsonPut.status }, 500)
     }
 
-    // — Publish split artifacts: menu-meta.json + images.bin
+    // — Publish sharded artifacts: menu-meta.json + per-category images/<catId>-<hash>.bin
     // Must not fail menu.json on split errors
     // CPU OPTIMIZATION: reuse already-fetched rows for split when available (saves duplicate fetch + JSON.parse for full publish path)
-    let menuMetaUrl: string | null = null
-    let imagesBinUrl: string | null = null
     let splitError: string | null = null
     try {
       let sCats: CategoryRow[]
@@ -224,33 +223,45 @@ export const onRequestPost: PagesFunction = async (context) => {
         sCats = fullCategories
         sRows = fullRows
       } else {
-        // Incremental path: need full rows for correct imageOffset (0-indexed relative to images.bin start)
-        // This is the only extra fetch; previously we fetched twice (now once)
+        // Incremental path: need full rows for correct per-shard offsets
         ;[sCats, sRows] = await Promise.all([
           fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
           fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
         ])
       }
-      const { metaJson, imagesBytes } = await buildSplitBundle(sCats, sRows, R2_PUBLIC_URL)
+      const { shards, index } = await buildShardedBundle(sCats, sRows, R2_PUBLIC_URL)
 
-      // upload split assets
-      const metaBytes = new TextEncoder().encode(metaJson)
+      // Compute per-shard hash and final filenames images/<catId>-<hash8>.bin
+      const finalShards: Record<string, string> = {}
+      const uploadPromises: Promise<unknown>[] = []
+      for (const [catId, bytes] of Object.entries(shards)) {
+        const hashBuf = await crypto.subtle.digest("SHA-256", bytes as unknown as ArrayBuffer)
+        const hash = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 8)
+        const filename = `images/${catId}-${hash}.bin`
+        finalShards[catId] = filename
+        // Upload shard with immutable cache (hash-named, never overwrites existing valid)
+        uploadPromises.push(
+          r2Put(env, filename, bytes, {
+            contentType: "application/octet-stream",
+            cacheControl: SHARD_CACHE_CONTROL,
+          }).then((res) => {
+            if (!res.ok) throw new Error(`Sync failed ${catId}`)
+          }),
+        )
+      }
+      // Update index shards to hashed filenames
+      const finalIndex = { ...index, shards: finalShards }
+      const finalMetaJson = JSON.stringify(finalIndex)
+      const metaBytes = new TextEncoder().encode(finalMetaJson)
       const metaUpload = await r2Put(env, "menu-meta.json", metaBytes, {
         contentType: "application/json",
         cacheControl: MENU_CACHE_CONTROL,
       })
       if (!metaUpload.ok) throw new Error(`Sync failed`.slice(0, 500))
-      menuMetaUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu-meta.json`
 
-      // upload images
-      const imagesUpload = await r2Put(env, "images.bin", imagesBytes, {
-        contentType: "application/octet-stream",
-        cacheControl: MENU_CACHE_CONTROL,
-      })
-      if (!imagesUpload.ok) throw new Error(`Sync failed`.slice(0, 500))
-      imagesBinUrl = `${R2_PUBLIC_URL.replace(/\/+$/, "")}/images.bin`
+      if (uploadPromises.length) await Promise.all(uploadPromises)
 
-      console.log(`Sync complete: ${payload.menu.length} items`)
+      console.log(`Sync complete: ${payload.menu.length} items, ${Object.keys(finalShards).length} shards`)
     } catch (e) {
       splitError = "Sync failed"
       console.error("Sync step failed:", e instanceof Error ? e.message : String(e))

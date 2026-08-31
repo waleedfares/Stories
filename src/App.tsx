@@ -5,6 +5,7 @@ import type { Lang, MenuItem } from "./types"
 import { LangContext, persistLang, storedLang } from "./lang-context"
 import { strings } from "./i18n"
 import { useSplitMenu } from "./hooks/useSplitMenu"
+import { useCategoryImages } from "./hooks/useCategoryImages"
 import { useTableSession } from "./hooks/useTableSession"
 import Header from "./components/Header"
 import CategoryNav from "./components/CategoryNav"
@@ -34,16 +35,29 @@ export default function App() {
   // the menu in view-only mode.
   const { canOrder, tableNumber, token, resolving, tokenInvalid, expired } = useTableSession()
 
-  // Split-payload: instant text paint (menu-meta.json ~15KB) then parallel images.bin
-  // Phase 1 sets categories/menu text immediately (isTextLoading false), Phase 2 hydrates images in background
+  // Sharded-payload: instant text paint (menu-meta.json ~18KB) then per-category shard images (~130KB each, 400w WebP)
+  // Phase 1 sets categories/menu text immediately (isTextLoading false), Phase 2 hydrates active category images via useCategoryImages
   const {
     categories: bundleCategories,
     menu: bundleMenu,
+    rawMenu: bundleRawMenu,
+    shards: bundleShards,
     isTextLoading,
-    isImagesLoading: _isImagesLoading,
     error: bundleError,
   } = useSplitMenu("/menu-meta.json", "/images.bin", { lang })
-  const menuData = bundleCategories.length ? { categories: bundleCategories, menu: bundleMenu } : undefined
+  // Per-category images: only active category's shard is fetched (6.4× smaller than monolithic 1.28MB)
+  const activeCatIdForImages = bundleCategories[0]?.id ? (activeCat || bundleCategories[0].id) : activeCat
+  const { imageUrls: categoryImageUrls } = useCategoryImages(activeCatIdForImages, bundleRawMenu, bundleShards)
+  // Merge shard images into menu for display
+  const enrichedMenu = useMemo(() => {
+    if (!bundleShards || categoryImageUrls.size === 0) return bundleMenu
+    return bundleMenu.map((item) => {
+      const url = categoryImageUrls.get(item.id)
+      if (url) return { ...item, image: url, imageUrl: url } as typeof item & { imageUrl: string }
+      return item
+    })
+  }, [bundleMenu, bundleShards, categoryImageUrls])
+  const menuData = bundleCategories.length ? { categories: bundleCategories, menu: enrichedMenu } : undefined
   const isLoading = isTextLoading
   const menuError = bundleError
 

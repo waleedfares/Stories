@@ -24,6 +24,9 @@ public/menu-meta.json
 dist/menu-meta.json
 public/images.bin
 dist/images.bin
+public/images/*.bin
+dist/images/*.bin
+dist/menu-meta.json.br
 
 # kilo tool state
 .kilo/

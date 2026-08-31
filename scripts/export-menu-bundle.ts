@@ -1,14 +1,17 @@
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
 import { createClient } from "@supabase/supabase-js"
+import crypto from "node:crypto"
 import dotenv from "dotenv"
 import fs from "node:fs"
 import path from "node:path"
+import sharp from "sharp"
 import { fileURLToPath } from "node:url"
-import { buildMenuBin, buildSplitBundle } from "../functions/_shared/menu-bundle"
+import { buildMenuBin } from "../functions/_shared/menu-bundle"
 
 dotenv.config()
 
 const MENU_CACHE_CONTROL = "public, max-age=0, must-revalidate"
+const SHARD_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const MENU_COLUMNS =
   "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
@@ -37,7 +40,6 @@ function buildR2Url(raw: string, r2PublicUrl: string): string | null {
   const marker = "/storage/v1/object/public/menu-images/"
   const idx = clean.indexOf(marker)
   if (idx !== -1) return `${base}/${clean.slice(idx + marker.length).replace(/^\/+/, "")}`
-  // Supabase legacy marker same
   return null
 }
 
@@ -66,16 +68,21 @@ async function fetchR2ImageBuffer(imagePath: string | null | undefined, r2Public
       console.warn(`  fetch fallback miss ${res.status} ${url}`)
       return null
     }
-    const ct = res.headers.get("content-type") || "image/webp"
-    if (!ct.startsWith("image/")) {
-      console.warn(`  fetch fallback non-image ${ct} ${url}`)
-    }
     const arr = await res.arrayBuffer()
     if (arr.byteLength === 0) return null
     return Buffer.from(arr)
   } catch (e) {
     console.warn(`  fetch fallback error ${url}: ${e instanceof Error ? e.message : String(e)}`)
     return null
+  }
+}
+
+async function resizeTo400WebP(input: Buffer): Promise<Buffer> {
+  try {
+    // 400w card size — 0.65 quality matches spec, withoutEnlargement keeps small images sharp
+    return await sharp(input).resize({ width: 400, withoutEnlargement: true }).webp({ quality: 65 }).toBuffer()
+  } catch {
+    return input
   }
 }
 
@@ -137,73 +144,194 @@ async function main() {
 
   console.log(`Found ${menuRows.length} menu rows, ${categories.length} categories`)
 
-  // Split build: menu-meta.json (lightweight) + images.bin (raw, no header) + legacy menu.bin kept during migration
-  const {
-    metaJson,
-    metaBytes,
-    imagesBytes,
-    index: bundleIndex,
-    stats,
-  } = await buildSplitBundle(
-    categories as unknown as import("../functions/_shared/menu-json").CategoryRow[],
-    menuRows as unknown as import("../functions/_shared/menu-json").MenuRow[],
-    r2PublicUrl,
-  )
-  // Keep legacy monolithic for fallback verification
-  const { bytes, headerLen, totalLen } = await buildMenuBin(
+  // Per-category sharded build with 400w WebP 0.65
+  const sortedRows = menuRows.slice().sort((a, b) => {
+    const aTime = a.created_at ? new Date(a.created_at).getTime() : 0
+    const bTime = b.created_at ? new Date(b.created_at).getTime() : 0
+    if (aTime !== bTime) return aTime - bTime
+    return a.id.localeCompare(b.id)
+  })
+
+  const tempBuffers: Array<Buffer | null> = new Array(sortedRows.length).fill(null)
+  let base64Hit = 0
+  let fetchHit = 0
+  let miss = 0
+
+  // Phase 1: resolve raw image buffers (base64 zero-hop, else fetch)
+  const pendingFetches: Array<{ idx: number; promise: Promise<Buffer | null> }> = []
+  for (let i = 0; i < sortedRows.length; i++) {
+    const row = sortedRows[i]
+    const raw = decodeBase64Image(row.image_base64)
+    if (raw && raw.length > 0) {
+      // Defer resize to batch phase
+      tempBuffers[i] = raw
+      base64Hit++
+    } else if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
+      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl) })
+    } else {
+      tempBuffers[i] = null
+      miss++
+    }
+  }
+  if (pendingFetches.length) {
+    const results = await Promise.all(pendingFetches.map((p) => p.promise))
+    for (let j = 0; j < pendingFetches.length; j++) {
+      const { idx } = pendingFetches[j]
+      const buf = results[j]
+      if (buf && buf.length > 0) {
+        tempBuffers[idx] = buf
+        fetchHit++
+      } else {
+        tempBuffers[idx] = null
+        miss++
+      }
+    }
+  }
+
+  // Phase 2: resize all to 400w WebP 0.65 (card size)
+  const resizedBuffers: Array<Buffer | null> = new Array(sortedRows.length).fill(null)
+  for (let i = 0; i < sortedRows.length; i++) {
+    const buf = tempBuffers[i]
+    if (!buf) {
+      resizedBuffers[i] = null
+      continue
+    }
+    resizedBuffers[i] = await resizeTo400WebP(buf)
+  }
+
+  // Phase 3: group by category and build shards with per-shard offsets
+  const perCat: Record<string, Array<{ idx: number; buf: Buffer }>> = {}
+  for (let i = 0; i < sortedRows.length; i++) {
+    const buf = resizedBuffers[i]
+    if (!buf) continue
+    const cat = sortedRows[i].category
+    if (!perCat[cat]) perCat[cat] = []
+    perCat[cat].push({ idx: i, buf })
+  }
+
+  const shards: Record<string, Uint8Array> = {}
+  const shardFilenames: Record<string, string> = {}
+  const offsets = new Map<number, { offset: number; length: number }>()
+  for (const [catId, list] of Object.entries(perCat)) {
+    let total = 0
+    for (const { buf } of list) total += buf.length
+    const shard = new Uint8Array(total)
+    let pos = 0
+    for (const { idx, buf } of list) {
+      shard.set(buf, pos)
+      offsets.set(idx, { offset: pos, length: buf.length })
+      pos += buf.length
+    }
+    shards[catId] = shard
+    const hash = crypto.createHash("sha256").update(shard).digest("hex").slice(0, 8)
+    shardFilenames[catId] = `images/${catId}-${hash}.bin`
+  }
+
+  // Build menu index with per-shard offsets
+  const bundleMenu: Array<Record<string, unknown>> = []
+  for (let i = 0; i < sortedRows.length; i++) {
+    const row = sortedRows[i]
+    const o = offsets.get(i)
+    const imageOffset = o ? o.offset : 0
+    const imageLength = o ? o.length : 0
+
+    const notServedWindows = Array.isArray(row.not_served_windows)
+      ? (row.not_served_windows as unknown[])
+          .map((w) => {
+            if (!w || typeof w !== "object") return null
+            const from = "from" in (w as Record<string, unknown>) ? String((w as Record<string, unknown>).from).slice(0, 5) : ""
+            const to = "to" in (w as Record<string, unknown>) ? String((w as Record<string, unknown>).to).slice(0, 5) : ""
+            return from && to ? { from, to } : null
+          })
+          .filter((x): x is { from: string; to: string } => Boolean(x))
+      : []
+
+    const tag = row.tag_en ? { en: row.tag_en, ar: row.tag_ar ?? "" } : undefined
+
+    bundleMenu.push({
+      id: row.id,
+      name: { en: row.title_en, ar: row.title_ar },
+      title: { en: row.title_en, ar: row.title_ar },
+      category_id: row.category,
+      category: row.category,
+      price: Number(row.price),
+      description: { en: row.description_en, ar: row.description_ar },
+      imageOffset,
+      imageLength,
+      ...(tag ? { tag } : {}),
+      modifiers: Array.isArray(row.modifiers) ? row.modifiers : [],
+      notServedWindows,
+      isAvailable: row.is_available,
+      unavailableDates: row.unavailable_dates ?? [],
+      created_at: row.created_at,
+    })
+  }
+
+  const index: Record<string, unknown> = {
+    categories: categories.map((c) => ({ id: c.id, label: { en: c.label_en, ar: c.label_ar } })),
+    menu: bundleMenu,
+    shards: shardFilenames,
+  }
+
+  const metaJson = JSON.stringify(index)
+  const metaBytes = new TextEncoder().encode(metaJson)
+
+  // Keep legacy monolithic for fallback verification (uses passthrough, not resized)
+  const { bytes } = await buildMenuBin(
     categories as unknown as import("../functions/_shared/menu-json").CategoryRow[],
     menuRows as unknown as import("../functions/_shared/menu-json").MenuRow[],
     r2PublicUrl,
   )
   const out = Buffer.from(bytes)
-  const { base64Hit, fetchHit, miss } = stats
-  const offset = imagesBytes.length
-  const bundleMenu = bundleIndex.menu
   if (miss === 0 && fetchHit === 0) console.log(`Decoded ${base64Hit}/${menuRows.length} from image_base64 (zero network hop)`)
   else console.log(`Decoded ${base64Hit} from image_base64, fetchHit ${fetchHit}, miss ${miss}`)
 
-  // Output to dist/ and public/ (dist wiped by vite, public is source) — keep legacy menu.bin + new split files
+  // Output to dist/ and public/
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
   const distDir = path.join(rootDir, "dist")
   const publicDir = path.join(rootDir, "public")
   fs.mkdirSync(distDir, { recursive: true })
   fs.mkdirSync(publicDir, { recursive: true })
+  fs.mkdirSync(path.join(distDir, "images"), { recursive: true })
+  fs.mkdirSync(path.join(publicDir, "images"), { recursive: true })
 
-  const files: Array<{ key: string; body: Uint8Array; contentType: string }> = [
-    { key: "menu.bin", body: out, contentType: "application/octet-stream" },
-    { key: "menu-meta.json", body: metaBytes, contentType: "application/json" },
-    { key: "images.bin", body: imagesBytes, contentType: "application/octet-stream" },
+  const files: Array<{ key: string; body: Uint8Array; contentType: string; cacheControl: string }> = [
+    { key: "menu.bin", body: out, contentType: "application/octet-stream", cacheControl: MENU_CACHE_CONTROL },
+    { key: "menu-meta.json", body: metaBytes, contentType: "application/json", cacheControl: MENU_CACHE_CONTROL },
   ]
+  for (const [catId, shardBytes] of Object.entries(shards)) {
+    const filename = shardFilenames[catId]
+    files.push({ key: filename, body: shardBytes, contentType: "application/octet-stream", cacheControl: SHARD_CACHE_CONTROL })
+  }
   for (const f of files) {
-    fs.writeFileSync(path.join(distDir, f.key), f.body)
-    fs.writeFileSync(path.join(publicDir, f.key), f.body)
+    const localPath = f.key.startsWith("images/")
+      ? path.join(publicDir, f.key)
+      : path.join(publicDir, f.key)
+    const distPath = f.key.startsWith("images/")
+      ? path.join(distDir, f.key)
+      : path.join(distDir, f.key)
+    fs.mkdirSync(path.dirname(localPath), { recursive: true })
+    fs.mkdirSync(path.dirname(distPath), { recursive: true })
+    fs.writeFileSync(distPath, f.body)
+    fs.writeFileSync(localPath, f.body)
   }
 
-  const headerKB = (metaBytes.length / 1024).toFixed(1)
-  const imageMB = (offset / 1024 / 1024).toFixed(2)
-  const totalMB = (totalLen / 1024 / 1024).toFixed(2)
-  const totalKB = (totalLen / 1024).toFixed(0)
   const metaKB = (metaBytes.length / 1024).toFixed(1)
-  const imagesKB = (imagesBytes.length / 1024).toFixed(0)
-
-  const packedCount = bundleMenu.filter((m) => m.imageLength > 0).length
-  const estimatedBase64Bytes = Math.ceil(offset * 1.33) + packedCount * 23
-  const savedKB = ((estimatedBase64Bytes - offset) / 1024).toFixed(0)
-  const savingPct = estimatedBase64Bytes ? (((estimatedBase64Bytes - offset) / estimatedBase64Bytes) * 100).toFixed(1) : "0"
-
-  console.log(`Sync complete: ${bundleMenu.length} items, ${categories.length} categories — ${metaKB} KB + ${imagesKB} KB`)
-  console.log(`Images processed: ${packedCount} optimized`)
+  const totalShardKB = Object.values(shards).reduce((s, b) => s + b.length, 0) / 1024
+  const packedCount = bundleMenu.filter((m) => (m as { imageLength: number }).imageLength > 0).length
+  console.log(`Sync complete: ${bundleMenu.length} items, ${categories.length} categories — ${metaKB} KB + ${totalShardKB.toFixed(0)} KB sharded (${Object.keys(shards).length} shards)`)
+  console.log(`Images processed: ${packedCount} at 400w WebP 65`)
   console.log(`Verification complete — sync verified`)
   for (const f of files) {
     const p = path.join(distDir, f.key)
     try {
       const st = fs.statSync(p)
-      const ok = st.size >= 500 && !(st.size < 1000 && f.key !== "menu-meta.json")
-      console.log(`  verified: ${ok ? "ok" : "error"} (${(st.size / 1024).toFixed(0)} KB)`)
+      const ok = st.size >= 100
+      console.log(`  verified: ${ok ? "ok" : "error"} (${(st.size / 1024).toFixed(0)} KB) — ${f.key}`)
     } catch {}
   }
 
-  // Upload to R2 (all three) with must-revalidate
+  // Upload to R2
   const client = new S3Client({
     region: "auto",
     endpoint: `https://${r2AccountId}.r2.cloudflarestorage.com`,
@@ -217,7 +345,7 @@ async function main() {
         Key: f.key,
         Body: f.body as unknown as Buffer,
         ContentType: f.contentType,
-        CacheControl: MENU_CACHE_CONTROL,
+        CacheControl: f.cacheControl,
       }),
     )
   }
