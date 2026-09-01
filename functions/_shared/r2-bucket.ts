@@ -77,6 +77,28 @@ export async function r2Put(
 }
 
 /**
+ * Get object from R2 — binding or fallback.
+ */
+export async function r2Get(
+  env: Record<string, unknown>,
+  key: string,
+): Promise<Uint8Array | null> {
+  const bucket = getR2Bucket(env)
+  if (bucket && typeof bucket.get === "function") {
+    try {
+      const obj = (await bucket.get(key)) as { arrayBuffer(): Promise<ArrayBuffer> } | null
+      if (obj && typeof obj.arrayBuffer === "function") {
+        const arr = await obj.arrayBuffer()
+        return new Uint8Array(arr)
+      }
+    } catch {
+      // Fallback
+    }
+  }
+  return null
+}
+
+/**
  * Delete object from R2 — binding or SigV4 fallback.
  */
 export async function r2Delete(
@@ -101,3 +123,5 @@ export async function r2Delete(
   }
   return { ok: true, status: res.status }
 }
+
+

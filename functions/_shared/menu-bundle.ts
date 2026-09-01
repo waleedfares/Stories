@@ -1,4 +1,5 @@
 import type { CategoryRow, MenuRow } from "./menu-json"
+import { r2Get } from "./r2-bucket"
 
 // Shared bundle helpers used by both CLI (scripts/export-menu-bundle.ts) and edge (functions/r2/export-menu.ts)
 // Legacy: buildMenuBin -> [4B BE headerLen][JSON][packed WebP] (kept for migration)
@@ -28,6 +29,20 @@ export interface BundleIndex {
   categories: Array<{ id: string; label: { en: string; ar: string } }>
   menu: BundleMenuItem[]
   shards?: Record<string, string>
+}
+
+function extractObjectKey(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.startsWith("data:image/")) return null
+  const clean = trimmed.split("?")[0].split("#")[0]
+  if (!/^https?:\/\//i.test(clean)) return clean.replace(/^\/+/, "")
+  const marker = "/menu-images/"
+  const idx = clean.indexOf(marker)
+  if (idx !== -1) return clean.slice(idx + marker.length).replace(/^\/+/, "")
+  const parts = clean.split("/")
+  const dishesIdx = parts.indexOf("dishes")
+  if (dishesIdx !== -1) return parts.slice(dishesIdx).join("/")
+  return null
 }
 
 function buildR2Url(raw: string, r2PublicUrl: string): string | null {
@@ -95,6 +110,7 @@ export async function buildShardedBundle(
   categories: CategoryRow[],
   menuRows: MenuRow[],
   r2PublicUrl: string,
+  env?: Record<string, unknown>,
 ): Promise<{
   metaJson: string
   metaBytes: Uint8Array
@@ -102,7 +118,7 @@ export async function buildShardedBundle(
   index: BundleIndex
   stats: { base64Hit: number; fetchHit: number; miss: number }
 }> {
-  const { index, stats, shards } = await buildShardedBundleIndex(categories, menuRows, r2PublicUrl)
+  const { index, stats, shards } = await buildShardedBundleIndex(categories, menuRows, r2PublicUrl, env)
   const metaJson = JSON.stringify(index)
   const metaBytes = new TextEncoder().encode(metaJson)
   return { metaJson, metaBytes, shards, index, stats }
@@ -112,6 +128,7 @@ async function buildShardedBundleIndex(
   categories: CategoryRow[],
   menuRows: MenuRow[],
   r2PublicUrl: string,
+  env?: Record<string, unknown>,
 ): Promise<{ index: BundleIndex; shards: Record<string, Uint8Array>; stats: { base64Hit: number; fetchHit: number; miss: number } }> {
   const sortedRows = menuRows.slice().sort((a, b) => {
     const aTime = a.created_at ? new Date(a.created_at).getTime() : 0
@@ -126,21 +143,38 @@ async function buildShardedBundleIndex(
   let fetchHit = 0
   let miss = 0
 
-  // Fix 1: prefer R2 fetch over base64 — every uploaded image already lives in R2 (src/lib/upload.ts via /r2/upload).
-  // Base64 kept only as migration fallback for 2 weeks; after threshold miss==0 remove branch.
+  // Prefer R2 fetch/get over base64 — every uploaded image lives in R2.
+  // Base64 kept as fallback.
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
     if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
-      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => {
-        if (b) return resizeTo400WebP(b)
-        const raw = decodeBase64Image(row.image_base64)
-        if (raw && raw.length > 0) {
-          console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
-          const r = await resizeTo400WebP(raw)
-          return r
-        }
-        return null
-      }) })
+      pendingFetches.push({
+        idx: i,
+        promise: (async () => {
+          try {
+            if (env) {
+              const key = extractObjectKey(row.image)
+              if (key) {
+                const b = await r2Get(env, key)
+                if (b && b.length > 0) return resizeTo400WebP(b)
+              }
+            }
+            const b = await fetchR2ImageBuffer(row.image, r2PublicUrl)
+            if (b && b.length > 0) return resizeTo400WebP(b)
+            const raw = decodeBase64Image(row.image_base64)
+            if (raw && raw.length > 0) {
+              console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
+              return resizeTo400WebP(raw)
+            }
+            return null
+          } catch (err) {
+            console.warn(`[shard] error getting image for row ${row.id}:`, err)
+            const raw = decodeBase64Image(row.image_base64)
+            if (raw && raw.length > 0) return resizeTo400WebP(raw)
+            return null
+          }
+        })(),
+      })
     } else {
       const raw = decodeBase64Image(row.image_base64)
       if (raw && raw.length > 0) {
@@ -169,6 +203,7 @@ async function buildShardedBundleIndex(
       }
     }
   }
+
 
   // Group buffers by category and assign per-shard offsets
   const perCat: Record<string, Array<{ idx: number; buf: Uint8Array }>> = {}

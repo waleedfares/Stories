@@ -697,8 +697,8 @@ function ItemEditModal({
         // The freshly-uploaded blob is unreferenced — remove it.
         if (uploadedPath) await deleteStorageObject(uploadedPath)
       }
-    } catch {
-      setSaveError("Network error")
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Save failed")
       // The freshly-uploaded blob is unreferenced — remove it.
       if (uploadedPath) await deleteStorageObject(uploadedPath)
     } finally {
@@ -1660,14 +1660,24 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
               <X className="h-4 w-4" />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={handleForceFullPublish}
-            disabled={publishing}
-            className="self-start rounded-full bg-red-500 px-4 py-2 text-xs font-bold text-white active:bg-red-600 disabled:opacity-60"
-          >
-            {publishing ? "Publishing…" : "Force Full Publish"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePublish}
+              disabled={publishing}
+              className="rounded-full bg-red-500 px-4 py-2 text-xs font-bold text-white active:bg-red-600 disabled:opacity-60"
+            >
+              {publishing ? "Publishing…" : t("publish")}
+            </button>
+            <button
+              type="button"
+              onClick={handleForceFullPublish}
+              disabled={publishing}
+              className="rounded-full border border-red-500/50 bg-red-500/20 px-4 py-2 text-xs font-bold text-red-300 active:bg-red-500/30 disabled:opacity-60"
+            >
+              {publishing ? "Publishing…" : "Force Full Publish"}
+            </button>
+          </div>
         </div>
       )}
 
@@ -1682,7 +1692,7 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
-      {menuDirty && !publishWarning && (
+      {menuDirty && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
           <p className="text-sm font-bold text-amber-300">{t("unpublishedChanges")}</p>
           <button

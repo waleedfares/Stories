@@ -284,30 +284,44 @@ export const onRequestPost: PagesFunction = async (context) => {
           fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS_LIGHT}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
         ])
       }
-      const { shards, index, stats } = await buildShardedBundle(sCats, sRows, R2_PUBLIC_URL)
-      // Fix 1 acceptance: log shard stats for 2-week threshold (miss must stay 0 before removing base64 fallback)
-      console.log(`Shard stats: base64Hit=${stats.base64Hit} fetchHit=${stats.fetchHit} miss=${stats.miss} (R2 miss → placeholder, not fail)`)
-      if (stats.miss > 0) console.warn(`[shard] ${stats.miss} items published as placeholder (R2 miss) — check R2_PUBLIC_URL / upload`)
+      const { shards, index, stats } = await buildShardedBundle(sCats, sRows, R2_PUBLIC_URL, env)
+      // Log shard stats for monitoring
+      console.log(`Shard stats: base64Hit=${stats.base64Hit} fetchHit=${stats.fetchHit} miss=${stats.miss}`)
+      if (stats.miss > 0) console.warn(`[shard] ${stats.miss} items published as placeholder (miss) — check image sources`)
 
       // Compute per-shard hash and final filenames images/<catId>-<hash8>.bin
       const finalShards: Record<string, string> = {}
-      const uploadPromises: Promise<unknown>[] = []
       for (const [catId, bytes] of Object.entries(shards)) {
-        const hashBuf = await crypto.subtle.digest("SHA-256", bytes as unknown as ArrayBuffer)
+        const arrayBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+        const hashBuf = await crypto.subtle.digest("SHA-256", arrayBuf)
         const hash = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 8)
         const filename = `images/${catId}-${hash}.bin`
         finalShards[catId] = filename
-        // Upload shard with immutable cache (hash-named, never overwrites existing valid)
-        uploadPromises.push(
-          r2Put(env, filename, bytes, {
-            contentType: "application/octet-stream",
-            cacheControl: SHARD_CACHE_CONTROL,
-          }).then((res) => {
-            if (!res.ok) throw new Error(`Sync failed ${catId}`)
-          }),
-        )
       }
-      // Update index shards to hashed filenames
+
+      // CRITICAL FIX: Upload all binary image shards to R2 FIRST and verify every shard succeeds BEFORE writing menu-meta.json!
+      // Explicitly wrap each upload in try/catch so errors surface with category & filename context.
+      const shardEntries = Object.entries(shards)
+      await Promise.all(
+        shardEntries.map(async ([catId, bytes]) => {
+          const filename = finalShards[catId]
+          try {
+            const res = await r2Put(env, filename, bytes, {
+              contentType: "application/octet-stream",
+              cacheControl: SHARD_CACHE_CONTROL,
+            })
+            if (!res.ok) {
+              throw new Error(`R2 upload failed for shard '${filename}' (${catId}): ${res.error || `HTTP ${res.status}`}`)
+            }
+            console.log(`[shard] successfully uploaded ${filename} (${bytes.length} bytes)`)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            throw new Error(`Failed to upload binary shard for category '${catId}': ${msg}`)
+          }
+        }),
+      )
+
+      // Only after all shards have successfully uploaded, update and publish menu-meta.json pointing to them
       const finalIndex = { ...index, shards: finalShards }
       const finalMetaJson = JSON.stringify(finalIndex)
       const metaBytes = new TextEncoder().encode(finalMetaJson)
@@ -315,16 +329,15 @@ export const onRequestPost: PagesFunction = async (context) => {
         contentType: "application/json",
         cacheControl: MENU_CACHE_CONTROL,
       })
-      if (!metaUpload.ok) throw new Error(`Sync failed`.slice(0, 500))
+      if (!metaUpload.ok) {
+        throw new Error(`Failed to upload menu-meta.json manifest: ${metaUpload.error || `HTTP ${metaUpload.status}`}`)
+      }
 
-      if (uploadPromises.length) await Promise.all(uploadPromises)
-
-      console.log(`Sync complete: ${payload.menu.length} items, ${Object.keys(finalShards).length} shards`)
+      console.log(`Sync complete: ${payload.menu.length} items, ${Object.keys(finalShards).length} shards uploaded`)
     } catch (e) {
       splitError = e instanceof Error ? e.message : String(e)
       console.error("Sync step failed:", splitError)
-      // Fix: don't return ok:true if shards failed — website reads shards, so stale meta = publish failed
-      return json({ error: `Shard publish failed: ${splitError.slice(0, 200)}`, splitError }, 500)
+      return json({ error: `Image/Shard publish failed: ${splitError}`, splitError }, 500)
     }
 
     return json({

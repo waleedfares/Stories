@@ -29,7 +29,7 @@ export async function uploadMenuItemImage(
 ): Promise<UploadResult> {
   try {
     const pin = sessionStorage.getItem("kitchenPin")
-    if (!pin) return { ok: false, error: "Session expired" }
+    if (!pin) return { ok: false, error: "Session expired. Please log in again." }
 
     const oldPath = oldImage ? extractBucketPath(oldImage) : null
 
@@ -38,13 +38,26 @@ export async function uploadMenuItemImage(
     formData.append("path", path)
     formData.append("file", blob, path.split("/").pop() || "dish.webp")
 
-    const uploadRes = await fetch(R2_UPLOAD_URL, {
-      method: "POST",
-      body: formData,
-    })
-    const uploadData = await uploadRes.json()
+    let uploadRes: Response
+    try {
+      uploadRes = await fetch(R2_UPLOAD_URL, {
+        method: "POST",
+        body: formData,
+      })
+      if (uploadRes.status === 404) {
+        uploadRes = await fetch("/api/upload", {
+          method: "POST",
+          body: formData,
+        })
+      }
+    } catch (netErr) {
+      return { ok: false, error: `Upload network error: ${netErr instanceof Error ? netErr.message : String(netErr)}` }
+    }
+
+    const uploadData = await uploadRes.json().catch(() => null)
     if (!uploadRes.ok || !uploadData?.ok) {
-      return { ok: false, error: uploadData?.error ?? `Upload failed: ${uploadRes.status}` }
+      const errMsg = uploadData?.error || `Upload failed: HTTP ${uploadRes.status}`
+      return { ok: false, error: errMsg }
     }
 
     const publicUrl = buildPublicImageUrl(path)
@@ -59,15 +72,23 @@ export async function deleteStorageObject(path: string): Promise<{ ok: boolean; 
     const pin = sessionStorage.getItem("kitchenPin")
     if (!pin) return { ok: false, error: "Session expired" }
 
-    const res = await fetch(R2_DELETE_URL, {
+    let res = await fetch(R2_DELETE_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pin, path }),
     })
-    const data = await res.json()
-    if (!res.ok) return { ok: false, error: data?.error ?? "Delete failed" }
+    if (res.status === 404) {
+      res = await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin, path }),
+      })
+    }
+    const data = await res.json().catch(() => null)
+    if (!res.ok) return { ok: false, error: data?.error ?? `Delete failed: HTTP ${res.status}` }
     return { ok: true }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
+

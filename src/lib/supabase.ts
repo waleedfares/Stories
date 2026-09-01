@@ -510,15 +510,31 @@ export async function publishMenuJsonForIds(pin: string, ids: string[]): Promise
     const payload: Record<string, unknown> = { pin }
     if (clean.length > 0) payload.dirtyIds = clean
     if (import.meta.env.DEV) console.log(`[publish] POST /r2/export-menu dirtyIds=${JSON.stringify(clean)}`)
-    const response = await fetch("/r2/export-menu", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    })
+    
+    let response: Response
+    try {
+      response = await fetch("/r2/export-menu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      if (response.status === 404) {
+        response = await fetch("/api/export-menu", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      }
+    } catch (netErr) {
+      const error = `Publish network error: ${netErr instanceof Error ? netErr.message : String(netErr)}`
+      dispatchMenuPublishWarning(error)
+      return { ok: false, error }
+    }
+
     const data = await response.json().catch(() => null)
     if (import.meta.env.DEV) console.log(`[publish] response ${response.status} ok=${data?.ok} error=${data?.error ?? "none"}`)
     if (!response.ok || !data?.ok) {
-      const error = data?.error ?? `Menu publish failed: ${response.status}`
+      const error = data?.error ?? `Menu publish failed: HTTP ${response.status}`
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
@@ -566,15 +582,31 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
       payload.dirtyIds = dirtyIds
     }
     if (import.meta.env.DEV) console.log(`[publish] POST /r2/export-menu ${isFull ? "FULL" : dirtyIds.length ? `dirtyIds=${JSON.stringify(dirtyIds)}` : "FULL (no dirtyIds)"}`)
-    const response = await fetch("/r2/export-menu", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    })
+    
+    let response: Response
+    try {
+      response = await fetch("/r2/export-menu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      if (response.status === 404) {
+        response = await fetch("/api/export-menu", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      }
+    } catch (netErr) {
+      const error = `Publish network error: ${netErr instanceof Error ? netErr.message : String(netErr)}`
+      dispatchMenuPublishWarning(error)
+      return { ok: false, error }
+    }
+
     const data = await response.json().catch(() => null)
     if (import.meta.env.DEV) console.log(`[publish] response ${response.status} ok=${data?.ok} error=${data?.error ?? "none"} categories=${data?.categories} items=${data?.items}`)
     if (!response.ok || !data?.ok) {
-      const error = data?.error ?? `Menu publish failed: ${response.status}`
+      const error = data?.error ?? `Menu publish failed: HTTP ${response.status}`
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
@@ -616,6 +648,7 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
     return { ok: false, error }
   }
 }
+
 
 async function mutationSuccess(_pin: string, dirtyId?: string | null): Promise<MutationResult> {
   // Fix 1: incremental publish now ~10-30 KB (categories + dirty row via R2), not 1.6 MB — see functions/r2/export-menu.ts
