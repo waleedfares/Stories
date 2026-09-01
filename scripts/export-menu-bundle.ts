@@ -113,11 +113,36 @@ async function main() {
   ].filter(Boolean) as string[]
   if (missing.length) {
     const msg = `Skipping sync — missing ${missing.join(", ")} (set in environment variables). Using fallback data.`
-    if (isPrebuild) {
-      console.warn(msg)
-      return
+    console.warn(msg)
+
+    const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+    const distDir = path.join(rootDir, "dist")
+    const publicDir = path.join(rootDir, "public")
+    fs.mkdirSync(distDir, { recursive: true })
+    fs.mkdirSync(publicDir, { recursive: true })
+
+    const fallbackMeta = JSON.stringify({ categories: [], menu: [], shards: {} }, null, 2)
+    const fallbackMenu = JSON.stringify({ categories: [], menu: [] }, null, 2)
+
+    const publicMetaPath = path.join(publicDir, "menu-meta.json")
+    const distMetaPath = path.join(distDir, "menu-meta.json")
+    if (fs.existsSync(publicMetaPath)) {
+      fs.copyFileSync(publicMetaPath, distMetaPath)
+    } else {
+      fs.writeFileSync(publicMetaPath, fallbackMeta)
+      fs.writeFileSync(distMetaPath, fallbackMeta)
     }
-    throw new Error(msg)
+
+    const publicMenuPath = path.join(publicDir, "menu.json")
+    const distMenuPath = path.join(distDir, "menu.json")
+    if (fs.existsSync(publicMenuPath)) {
+      fs.copyFileSync(publicMenuPath, distMenuPath)
+    } else {
+      fs.writeFileSync(publicMenuPath, fallbackMenu)
+      fs.writeFileSync(distMenuPath, fallbackMenu)
+    }
+
+    process.exit(0)
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey)
