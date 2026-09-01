@@ -1,6 +1,21 @@
 import { r2Delete, getR2Bucket } from "../_shared/r2-bucket"
 
+const RESPONSE_HEADERS = {
+  "Content-Type": "application/json",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+}
+
+export const onRequestOptions: PagesFunction = async () => {
+  return new Response(null, {
+    status: 204,
+    headers: RESPONSE_HEADERS,
+  })
+}
+
 export const onRequestPost: PagesFunction = async (context) => {
+
   try {
     const { pin, path: key } = (await context.request.json()) as { pin: string; path: string }
 

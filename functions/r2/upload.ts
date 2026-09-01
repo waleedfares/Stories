@@ -14,10 +14,24 @@ const UPLOAD_WINDOW_MS = 10 * 60 * 1000
 const MAX_UPLOADS_PER_WINDOW = 30
 const uploadHits = new Map<string, { count: number; resetAt: number }>()
 
+const RESPONSE_HEADERS = {
+  "Content-Type": "application/json",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+}
+
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: RESPONSE_HEADERS,
+  })
+}
+
+export const onRequestOptions: PagesFunction = async () => {
+  return new Response(null, {
+    status: 204,
+    headers: RESPONSE_HEADERS,
   })
 }
 
