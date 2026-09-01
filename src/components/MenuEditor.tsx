@@ -6,7 +6,7 @@ import { kitchenStrings } from "../kitchen-i18n"
 import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, updateMenuItemAuto, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
-import { blobToDataUrl, compressImage, MAX_BASE64_BYTES } from "../lib/images"
+import { blobToDataUrl, compressImageToBudget } from "../lib/images"
 import { logError } from "../lib/logger"
 import type {
   Category,
@@ -496,6 +496,7 @@ function ItemEditModal({
   onDeleted,
   mode = "edit",
   onCreated,
+  onSaved,
   categories,
 }: {
   item: MenuItem
@@ -503,6 +504,8 @@ function ItemEditModal({
   onDeleted: () => void
   mode?: "edit" | "create"
   onCreated?: () => void
+  /** Optimistic patch after a successful save (new image) — lets the parent list update without a refetch. */
+  onSaved?: (patch: { id: string; image?: string | null; imageBase64?: string | null }) => void
   categories: Category[]
 }) {
   const { lang } = useLang()
@@ -624,6 +627,13 @@ function ItemEditModal({
           const del = await deleteStorageObject(oldImagePath)
           if (!del.ok) logError(del.error, "menu-editor delete-old-image")
         }
+        // Optimistic local update — patch the admin list with the new image so
+        // the thumbnail updates instantly, no refetch (next refresh fetches the
+        // new DB row anyway). MUST run before the blob preview URL is revoked;
+        // the list uses the already-computed dataUrl, not the blob URL.
+        if (stagedImage) {
+          onSaved?.({ id: item.id, image: imageToSave, imageBase64: stagedImage.dataUrl })
+        }
         // Revoke preview URL
         if (stagedImage) {
           URL.revokeObjectURL(stagedImage.url)
@@ -666,12 +676,10 @@ function ItemEditModal({
     setUploadError(null)
     setUploading(true)
     try {
-      const { blob, ext } = await compressImage(file)
+      // Compress-to-budget: highest width/quality whose data URL fits 400KB
+      // (publish pipeline packs these base64 strings pass-through).
+      const { blob, ext } = await compressImageToBudget(file)
       const dataUrl = await blobToDataUrl(blob)
-      if (dataUrl.length > MAX_BASE64_BYTES) {
-        setUploadError(`Image too large (${(dataUrl.length / 1024).toFixed(0)}KB). Max ${MAX_BASE64_BYTES / 1024}KB — try a smaller photo.`)
-        return
-      }
       const safeItem = item.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || "misc"
       const path = `dishes/${safeItem}-${Date.now()}.${ext}`
       const previewUrl = URL.createObjectURL(blob)
@@ -1119,11 +1127,13 @@ function ItemCard({
   item,
   onDeleted,
   onAvailabilityUpdated,
+  onSaved,
   categories,
 }: {
   item: MenuItem
   onDeleted: () => void
   onAvailabilityUpdated: (id: string, isAvailable: boolean) => void
+  onSaved: (patch: { id: string; image?: string | null; imageBase64?: string | null }) => void
   categories: Category[]
 }) {
   const { lang } = useLang()
@@ -1283,6 +1293,7 @@ function ItemCard({
           item={item}
           onClose={() => setModalOpen(false)}
           onDeleted={onDeleted}
+          onSaved={onSaved}
           categories={categories}
         />
       )}
@@ -1417,6 +1428,30 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
       }
     })
   }, [])
+
+  // Optimistic image patch after an edit-save: the list thumbnail (which reads
+  // item.imageBase64) shows the new photo immediately — no refetch needed. The
+  // next page refresh fetches the updated DB row, which will show the same image.
+  const handleItemSaved = useCallback(
+    (patch: { id: string; image?: string | null; imageBase64?: string | null }) => {
+      setData((current) => {
+        if (!current) return current
+        return {
+          ...current,
+          menu: current.menu.map((item) =>
+            item.id === patch.id
+              ? {
+                  ...item,
+                  image: patch.image ?? undefined,
+                  imageBase64: patch.imageBase64 ?? undefined,
+                }
+              : item,
+          ),
+        }
+      })
+    },
+    [],
+  )
 
   const grouped = useMemo(() => {
     if (!data) return []
@@ -1646,6 +1681,7 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
                   item={item}
                   onDeleted={load}
                   onAvailabilityUpdated={handleAvailabilityUpdated}
+                  onSaved={handleItemSaved}
                   categories={data.categories}
                 />
               ))}
