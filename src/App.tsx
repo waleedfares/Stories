@@ -45,9 +45,39 @@ export default function App() {
     isTextLoading,
     error: bundleError,
   } = useSplitMenu("/menu-meta.json", "/images.bin", { lang })
-  // Per-category images: only active category's shard is fetched (6.4× smaller than monolithic 1.28MB)
-  const activeCatIdForImages = bundleCategories[0]?.id ? (activeCat || bundleCategories[0].id) : activeCat
-  const { imageUrls: categoryImageUrls } = useCategoryImages(activeCatIdForImages, bundleRawMenu, bundleShards)
+
+  function normalizeSearchText(value: string): string {
+    return value
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim()
+  }
+
+  const normalizedQuery = normalizeSearchText(query)
+  const isSearching = normalizedQuery.length > 0
+  const activeCatId = activeCat || bundleCategories[0]?.id || ""
+
+  // When searching, target categories of all matching items so their shards are loaded.
+  // When browsing, target the selected/first category.
+  const activeCategoryIdsForImages = useMemo(() => {
+    if (isSearching) {
+      const queryWords = normalizedQuery.split(" ").filter(Boolean)
+      const matchingCatIds = new Set<string>()
+      for (const item of bundleRawMenu) {
+        const titleText = normalizeSearchText(`${item.title.en} ${item.title.ar}`)
+        if (queryWords.every((word) => titleText.includes(word))) {
+          matchingCatIds.add(item.category)
+        }
+      }
+      return Array.from(matchingCatIds)
+    }
+    return activeCatId ? [activeCatId] : []
+  }, [isSearching, normalizedQuery, bundleRawMenu, activeCatId])
+
+  const { imageUrls: categoryImageUrls } = useCategoryImages(activeCategoryIdsForImages, bundleRawMenu, bundleShards)
+
   // Merge shard images into menu for display
   const enrichedMenu = useMemo(() => {
     if (!bundleShards || categoryImageUrls.size === 0) return bundleMenu
@@ -72,19 +102,6 @@ export default function App() {
     document.documentElement.lang = lang
     document.documentElement.dir = dir
   }, [lang, dir])
-
-  function normalizeSearchText(value: string): string {
-    return value
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, "")
-      .toLowerCase()
-      .replace(/\s+/g, " ")
-      .trim()
-  }
-
-  const normalizedQuery = normalizeSearchText(query)
-  const isSearching = normalizedQuery.length > 0
-  const activeCatId = activeCat || menuData?.categories[0]?.id || ""
 
   const visibleItems = useMemo(() => {
     let list: MenuItem[]
@@ -280,7 +297,7 @@ export default function App() {
 
         {selectedItem && (
           <MenuItemSheet
-            item={selectedItem}
+            item={enrichedMenu.find((m) => m.id === selectedItem.id) ?? selectedItem}
             onClose={() => setSelectedItem(null)}
             canOrder={canOrder}
           />

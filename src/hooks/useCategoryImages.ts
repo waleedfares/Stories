@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { BundleMenuItem } from "./useSplitMenu"
 import { logError } from "../lib/logger"
 
@@ -26,58 +26,62 @@ export interface UseCategoryImagesState {
  * Keyed by `${catId}|${shardPath}` — the shardPath contains the content hash
  * (e.g. `images/pizza-2d520b37.bin`), so republished images (new hash in
  * menu-meta.json) produce a new key and stale blobs can never be served.
- *
- * Capped at MAX_CACHED_SHARDS entries; evicted entries have their Blob URLs
- * revoked to bound memory during extended sessions. The currently displayed
- * shard map is always touched to most-recently-used before it is shown, so
- * live images are never revoked by eviction.
  */
-const MAX_CACHED_SHARDS = 4
+const MAX_CACHED_SHARDS = 16
 const shardBlobCache = new Map<string, Map<string, string>>()
+const inFlightShards = new Map<string, Promise<Map<string, string>>>()
 
 function cacheKey(catId: string, shardPath: string): string {
   return `${catId}|${shardPath}`
 }
 
-/** Insert/touch a shard map as most-recently-used and revoke+drop entries beyond the cap. */
-function touchCache(key: string, map: Map<string, string>): void {
-  // Map preserves insertion order: delete + set moves the key to the tail (MRU).
+/** Insert/touch a shard map as most-recently-used and revoke+drop entries beyond the cap, skipping active keys. */
+function touchCache(key: string, map: Map<string, string>, activeKeys?: Set<string>): void {
   shardBlobCache.delete(key)
   shardBlobCache.set(key, map)
-  while (shardBlobCache.size > MAX_CACHED_SHARDS) {
-    const oldestKey = shardBlobCache.keys().next().value
-    if (oldestKey === undefined) break
-    const evicted = shardBlobCache.get(oldestKey)
-    shardBlobCache.delete(oldestKey)
-    if (evicted) {
-      for (const url of evicted.values()) {
-        try { URL.revokeObjectURL(url) } catch {}
+  if (shardBlobCache.size > MAX_CACHED_SHARDS) {
+    for (const k of shardBlobCache.keys()) {
+      if (shardBlobCache.size <= MAX_CACHED_SHARDS) break
+      if (activeKeys?.has(k)) continue
+      const evicted = shardBlobCache.get(k)
+      shardBlobCache.delete(k)
+      if (evicted) {
+        for (const url of evicted.values()) {
+          try { URL.revokeObjectURL(url) } catch {}
+        }
       }
     }
   }
 }
 
+/** Collect all currently cached images into a unified Map */
+function getCachedImageUrls(): Map<string, string> {
+  const merged = new Map<string, string>()
+  for (const map of shardBlobCache.values()) {
+    for (const [id, url] of map.entries()) {
+      merged.set(id, url)
+    }
+  }
+  return merged
+}
+
 /**
- * Per-category shard loader — fetches only active category's images.
+ * Category shard loader — fetches images for specified active category or categories (e.g. active tab or search results).
  * Uses module-level shardBlobCache to avoid refetching previously visited categories.
  * Shards are `images/<catId>-<hash>.bin` from `menu-meta.json` shards map.
  */
 export function useCategoryImages(
-  activeCatId: string | null | undefined,
+  categoryIds: string | string[] | null | undefined,
   rawMenu: BundleMenuItem[],
   shards: Record<string, string> | undefined,
 ): UseCategoryImagesState {
-  const [imageUrls, setImageUrls] = useState<Map<string, string>>(() => {
-    // Seed from the LRU cache on mount so a remount doesn't flash the shimmer.
-    if (activeCatId && shards) {
-      const shardPath = shards[activeCatId]
-      if (shardPath) {
-        const cached = shardBlobCache.get(cacheKey(activeCatId, shardPath))
-        if (cached) return cached
-      }
-    }
-    return new Map()
-  })
+  const targetCatIds = useMemo(() => {
+    if (!categoryIds) return []
+    const arr = Array.isArray(categoryIds) ? categoryIds : [categoryIds]
+    return Array.from(new Set(arr.filter((id): id is string => typeof id === "string" && id.trim().length > 0)))
+  }, [Array.isArray(categoryIds) ? categoryIds.join(",") : categoryIds])
+
+  const [imageUrls, setImageUrls] = useState<Map<string, string>>(() => getCachedImageUrls())
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -86,88 +90,98 @@ export function useCategoryImages(
   useEffect(() => {
     let cancelled = false
 
-    if (!activeCatId || !shards || !rawMenu.length) {
-      setImageUrls(new Map())
+    if (!targetCatIds.length || !shards || !rawMenu.length) {
       setIsLoading(false)
       setError(null)
       return
     }
 
-    const shardPath = shards[activeCatId]
-    if (!shardPath) {
-      // No shard for this category (maybe no images)
-      setImageUrls(new Map())
+    const activeKeys = new Set<string>()
+    const missingCats: { catId: string; shardPath: string; key: string; shardUrl: string }[] = []
+
+    for (const catId of targetCatIds) {
+      const shardPath = shards[catId]
+      if (!shardPath) continue
+      const key = cacheKey(catId, shardPath)
+      activeKeys.add(key)
+
+      const cached = shardBlobCache.get(key)
+      if (cached) {
+        touchCache(key, cached, activeKeys)
+      } else {
+        const shardUrl = shardPath.startsWith("http")
+          ? shardPath
+          : r2Public
+            ? `${r2Public}/${shardPath.replace(/^\/+/, "")}`
+            : `/${shardPath.replace(/^\/+/, "")}`
+        missingCats.push({ catId, shardPath, key, shardUrl })
+      }
+    }
+
+    // Fast-path: update state immediately with whatever is in cache
+    setImageUrls(getCachedImageUrls())
+
+    if (missingCats.length === 0) {
       setIsLoading(false)
       setError(null)
       return
     }
 
-    // Cache key includes the shard path (content hash) — republished shards
-    // produce a new key, so stale images are invalidated immediately.
-    const key = cacheKey(activeCatId, shardPath)
-
-    // Fast-path: in-memory cache hit (kept BELOW shardPath resolution so the
-    // key can include the hash)
-    const cached = shardBlobCache.get(key)
-    if (cached) {
-      touchCache(key, cached)
-      setImageUrls(cached)
-      setIsLoading(false)
-      setError(null)
-      return
-    }
-
-    const shardUrl = shardPath.startsWith("http")
-      ? shardPath
-      : r2Public
-        ? `${r2Public}/${shardPath.replace(/^\/+/, "")}`
-        : `/${shardPath.replace(/^\/+/, "")}`
-
-    // Only items of active category that have image data
-    const needed = rawMenu.filter((m) => m.category === activeCatId && m.imageLength > 0)
-    if (needed.length === 0) {
-      setImageUrls(new Map())
-      setIsLoading(false)
-      setError(null)
-      return
-    }
-
-    setImageUrls(new Map())
     setIsLoading(true)
     setError(null)
 
-    async function load() {
-      try {
-        const res = await fetch(shardUrl, {
-          headers: { Accept: "application/octet-stream" },
-        })
-        if (!res.ok) throw new Error(`shard ${res.status}`)
-        const buf = await res.arrayBuffer()
-        if (cancelled) return
-        if (buf.byteLength < 10) throw new Error(`shard too small ${buf.byteLength}`)
-
-        const map = new Map<string, string>()
-        for (const item of needed) {
-          const start = item.imageOffset
-          const end = start + item.imageLength
-          if (start < 0 || end > buf.byteLength || item.imageLength === 0) {
-            logError(new Error(`shard bounds overflow ${item.id} ${start}+${item.imageLength} > ${buf.byteLength}`), "category-images")
-            continue
-          }
-          const slice = buf.slice(start, end)
-          const mime = detectMime(slice)
-          const url = URL.createObjectURL(new Blob([slice], { type: mime }))
-          map.set(item.id, url)
+    async function loadMissing() {
+      const promises = missingCats.map(async ({ catId, key, shardUrl }) => {
+        const existingPromise = inFlightShards.get(key)
+        if (existingPromise) {
+          return existingPromise
         }
 
-        // Commit to the LRU cache — evicts the oldest shard beyond the cap,
-        // revoking its Blob URLs. The committed/displayed map is touched to
-        // MRU, so live images can never be revoked by eviction.
-        touchCache(key, map)
+        const needed = rawMenu.filter((m) => m.category === catId && m.imageLength > 0)
+        if (needed.length === 0) {
+          const emptyMap = new Map<string, string>()
+          touchCache(key, emptyMap, activeKeys)
+          return emptyMap
+        }
 
+        const fetchTask = (async () => {
+          try {
+            const res = await fetch(shardUrl, {
+              headers: { Accept: "application/octet-stream" },
+            })
+            if (!res.ok) throw new Error(`shard ${res.status}`)
+            const buf = await res.arrayBuffer()
+            if (buf.byteLength < 10) throw new Error(`shard too small ${buf.byteLength}`)
+
+            const map = new Map<string, string>()
+            for (const item of needed) {
+              const start = item.imageOffset
+              const end = start + item.imageLength
+              if (start < 0 || end > buf.byteLength || item.imageLength === 0) {
+                logError(new Error(`shard bounds overflow ${item.id} ${start}+${item.imageLength} > ${buf.byteLength}`), "category-images")
+                continue
+              }
+              const slice = buf.slice(start, end)
+              const mime = detectMime(slice)
+              const url = URL.createObjectURL(new Blob([slice], { type: mime }))
+              map.set(item.id, url)
+            }
+
+            touchCache(key, map, activeKeys)
+            return map
+          } finally {
+            inFlightShards.delete(key)
+          }
+        })()
+
+        inFlightShards.set(key, fetchTask)
+        return fetchTask
+      })
+
+      try {
+        await Promise.allSettled(promises)
         if (cancelled) return
-
-        setImageUrls(map)
+        setImageUrls(getCachedImageUrls())
         setIsLoading(false)
       } catch (e) {
         if (cancelled) return
@@ -177,12 +191,12 @@ export function useCategoryImages(
       }
     }
 
-    load()
+    loadMissing()
 
     return () => {
       cancelled = true
     }
-  }, [activeCatId, rawMenu, shards, r2Public])
+  }, [targetCatIds, rawMenu, shards, r2Public])
 
   return { imageUrls, isLoading, error }
 }
