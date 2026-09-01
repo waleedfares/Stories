@@ -321,8 +321,10 @@ export const onRequestPost: PagesFunction = async (context) => {
 
       console.log(`Sync complete: ${payload.menu.length} items, ${Object.keys(finalShards).length} shards`)
     } catch (e) {
-      splitError = "Sync failed"
-      console.error("Sync step failed:", e instanceof Error ? e.message : String(e))
+      splitError = e instanceof Error ? e.message : String(e)
+      console.error("Sync step failed:", splitError)
+      // Fix: don't return ok:true if shards failed — website reads shards, so stale meta = publish failed
+      return json({ error: `Shard publish failed: ${splitError.slice(0, 200)}`, splitError }, 500)
     }
 
     return json({

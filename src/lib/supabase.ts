@@ -388,7 +388,7 @@ function markMenuDirty() {
   }
 }
 
-function markMenuDirtyForId(id: string) {
+export function markMenuDirtyForId(id: string) {
   if (typeof window === "undefined" || !id) return
   try {
     // If a full publish is already pending, keep it full
@@ -509,19 +509,46 @@ export async function publishMenuJsonForIds(pin: string, ids: string[]): Promise
     const clean = ids.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, 100)
     const payload: Record<string, unknown> = { pin }
     if (clean.length > 0) payload.dirtyIds = clean
+    if (import.meta.env.DEV) console.log(`[publish] POST /r2/export-menu dirtyIds=${JSON.stringify(clean)}`)
     const response = await fetch("/r2/export-menu", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     })
     const data = await response.json().catch(() => null)
+    if (import.meta.env.DEV) console.log(`[publish] response ${response.status} ok=${data?.ok} error=${data?.error ?? "none"}`)
     if (!response.ok || !data?.ok) {
       const error = data?.error ?? `Menu publish failed: ${response.status}`
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
-    if (clean.length > 0) clearMenuDirtyForIds(clean)
-    else clearMenuDirty()
+    if (clean.length > 0) {
+      clearMenuDirtyForIds(clean)
+      // Fallback: if localStorage still has any of clean ids (race), force remove
+      if (import.meta.env.DEV) {
+        const remaining = getDirtyMenuIds()
+        const stuck = clean.filter((id) => remaining.includes(id))
+        if (stuck.length) console.warn(`[publish] stuck dirtyIds after clear: ${stuck.join(",")}, forcing cleanup`)
+      }
+      try {
+        const raw = localStorage.getItem("menuDirtyIds")
+        if (raw) {
+          const arr = JSON.parse(raw) as string[]
+          const stuck = clean.filter((id) => arr.includes(id))
+          if (stuck.length) {
+            const remaining = arr.filter((id) => !clean.includes(id))
+            if (remaining.length === 0) {
+              localStorage.removeItem("menuDirtyIds")
+              if (localStorage.getItem("menuDirtyFull") !== "1") localStorage.removeItem("menuDirty")
+            } else {
+              localStorage.setItem("menuDirtyIds", JSON.stringify(remaining))
+            }
+            window.dispatchEvent(new CustomEvent("menu-dirty", { detail: remaining.length > 0 || localStorage.getItem("menuDirty") === "1" }))
+            dispatchMenuPublishWarning(null)
+          }
+        }
+      } catch {}
+    } else clearMenuDirty()
     return { ok: true }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
@@ -533,29 +560,51 @@ export async function publishMenuJsonForIds(pin: string, ids: string[]): Promise
 export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error?: string }> {
   try {
     const dirtyIds = getDirtyMenuIds()
+    const isFull = isFullPublishPending()
     const payload: Record<string, unknown> = { pin }
-    if (dirtyIds.length > 0 && dirtyIds.length <= 100) {
+    if (dirtyIds.length > 0 && dirtyIds.length <= 100 && !isFull) {
       payload.dirtyIds = dirtyIds
     }
+    if (import.meta.env.DEV) console.log(`[publish] POST /r2/export-menu ${isFull ? "FULL" : dirtyIds.length ? `dirtyIds=${JSON.stringify(dirtyIds)}` : "FULL (no dirtyIds)"}`)
     const response = await fetch("/r2/export-menu", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     })
     const data = await response.json().catch(() => null)
+    if (import.meta.env.DEV) console.log(`[publish] response ${response.status} ok=${data?.ok} error=${data?.error ?? "none"} categories=${data?.categories} items=${data?.items}`)
     if (!response.ok || !data?.ok) {
       const error = data?.error ?? `Menu publish failed: ${response.status}`
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
     // Incremental: clear only published ids, preserve other pending image edits
-    if (dirtyIds.length > 0) {
+    if (dirtyIds.length > 0 && !isFull) {
       clearMenuDirtyForIds(dirtyIds)
-      // if incremental succeeded but full was pending, keep full flag
-      if (isFullPublishPending()) {
+      // Fallback: ensure localStorage actually cleared (race guard)
+      try {
+        const remaining = getDirtyMenuIds()
+        const stuck = dirtyIds.filter((id) => remaining.includes(id))
+        if (stuck.length) {
+          console.warn(`[publish] stuck dirtyIds after clear: ${stuck.join(",")}`)
+          const raw = localStorage.getItem("menuDirtyIds")
+          if (raw) {
+            const arr = JSON.parse(raw) as string[]
+            const left = arr.filter((id) => !dirtyIds.includes(id))
+            if (left.length === 0) {
+              localStorage.removeItem("menuDirtyIds")
+              localStorage.removeItem("menuDirty")
+            } else {
+              localStorage.setItem("menuDirtyIds", JSON.stringify(left))
+            }
+            window.dispatchEvent(new CustomEvent("menu-dirty", { detail: left.length > 0 }))
+            dispatchMenuPublishWarning(null)
+          }
+        }
+      } catch {}
+      // if incremental succeeded but full was pending, keep full flag (already captured isFull)
+      if (isFull) {
         // keep full pending — don't clear
-      } else if (getDirtyMenuIds().length === 0 && !isMenuDirty()) {
-        // already cleared
       }
     } else {
       clearMenuDirty()

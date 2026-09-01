@@ -3,7 +3,7 @@ import type { ChangeEvent, ReactNode } from "react"
 import { ArrowLeft, Check, Edit3, Loader2, Plus, Power, Search, Trash2, UploadCloud, X } from "lucide-react"
 import { useLang } from "../lang-context"
 import { kitchenStrings } from "../kitchen-i18n"
-import { deleteCategory, deleteMenuItem, fetchMenu, insertCategory, insertMenuItem, updateMenuItem, updateMenuItemAuto, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty } from "../lib/supabase"
+import { deleteCategory, deleteMenuItem, fetchMenu, insertCategory, insertMenuItem, updateMenuItem, updateMenuItemAuto, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty, markMenuDirtyForId } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
 import { blobToDataUrl, compressImageToBudget } from "../lib/images"
@@ -615,10 +615,13 @@ function ItemEditModal({
           : { image: undefined as unknown as string | null, image_base64: undefined as unknown as string | null, clearImage: false }
       const updateFields: import("../lib/supabase").MenuUpdate = { ...commonFields, ...imageFields }
       const hasImageChangeForSave = !!stagedImage
+      // Fix: windows JSON order is not stable — compare sorted hours instead of raw JSON string
+      const prevHours = windowsToHours(item.notServedWindows ?? [])
+      const hoursEqual =
+        JSON.stringify([...form.hours].sort((a, b) => a - b)) ===
+        JSON.stringify([...prevHours].sort((a, b) => a - b))
       const hasAvailabilityChangeForSave =
-        mode !== "create" &&
-        (form.isAvailable !== (item.isAvailable !== false) ||
-          JSON.stringify(windows) !== JSON.stringify(item.notServedWindows ?? []))
+        mode !== "create" && (form.isAvailable !== (item.isAvailable !== false) || !hoursEqual)
       const res =
         mode === "create"
           ? await insertMenuItem(pin, {
@@ -663,16 +666,25 @@ function ItemEditModal({
         }
         // Auto-publish if availability changed (even if image also changed per user request "if both add publish")
         const hasImageChange = !!stagedImage
-        const hasAvailabilityChange =
-          form.isAvailable !== (item.isAvailable !== false) ||
-          JSON.stringify(windows) !== JSON.stringify(item.notServedWindows ?? [])
+        const _prevHours2 = windowsToHours(item.notServedWindows ?? [])
+        const _hoursEqual2 =
+          JSON.stringify([...form.hours].sort((a, b) => a - b)) ===
+          JSON.stringify([..._prevHours2].sort((a, b) => a - b))
+        const hasAvailabilityChange = form.isAvailable !== (item.isAvailable !== false) || !_hoursEqual2
         if (hasAvailabilityChange) {
-          // fire-and-forget incremental publish (~12KB) — clears dirty for this id only, preserves other image pending
+          // Fix: auto-publish but keep dirty on failure so manual Publish can retry (was silent)
           void publishMenuJsonForIds(pin, [item.id])
             .then((pub) => {
               if (pub.ok) queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+              else {
+                markMenuDirtyForId(item.id)
+                logError(pub.error ?? "auto-publish failed", "auto-publish availability")
+              }
             })
-            .catch((e) => logError(e, "auto-publish availability"))
+            .catch((e) => {
+              markMenuDirtyForId(item.id)
+              logError(e, "auto-publish availability")
+            })
         }
         setSaved(true)
         setTimeout(() => {
@@ -1218,12 +1230,19 @@ function ItemCard({
       }
       onAvailabilityUpdated(item.id, nextAvailable)
       queryClient.invalidateQueries({ queryKey: queryKeys.menu })
-      // Auto-publish availability toggle (incremental ~12KB, clears only this id — preserves manual image pending)
+      // Fix: keep dirty on auto-publish failure so manual Publish can retry
       void publishMenuJsonForIds(pin, [item.id])
         .then((pub) => {
           if (pub.ok) queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+          else {
+            markMenuDirtyForId(item.id)
+            logError(pub.error ?? "auto-publish failed", "auto-publish availability toggle")
+          }
         })
-        .catch((e) => logError(e, "auto-publish availability toggle"))
+        .catch((e) => {
+          markMenuDirtyForId(item.id)
+          logError(e, "auto-publish availability toggle")
+        })
     } catch {
       setAvailabilityError(t("availabilityUpdateFailed"))
     } finally {
@@ -1416,6 +1435,38 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
     }
   }
 
+  async function handleForceFullPublish() {
+    setPublishError(null)
+    setPublishing(true)
+    try {
+      const pin = sessionStorage.getItem("kitchenPin")
+      if (!pin) {
+        setPublishError("Session expired. Please log in again.")
+        return
+      }
+      // Force full publish: clear incremental tracking and publish all
+      try {
+        localStorage.setItem("menuDirtyFull", "1")
+        localStorage.removeItem("menuDirtyIds")
+      } catch {}
+      const res = await publishMenuJson(pin)
+      if (res.ok) {
+        setMenuDirty(false)
+        setPublishSuccess(true)
+        setPublishWarning(null)
+        setPublishError(null)
+        setTimeout(() => setPublishSuccess(false), 2000)
+        queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+      } else {
+        setPublishError(res.error ?? "Full publish failed")
+      }
+    } catch (e) {
+      setPublishError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setPublishing(false)
+    }
+  }
+
   async function handleDeleteCategory(id: string) {
     setCatError(null)
     try {
@@ -1597,15 +1648,25 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
       )}
 
       {publishError && (
-        <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3">
-          <p className="text-sm font-semibold text-red-400">{publishError}</p>
+        <div className="mt-5 flex flex-col gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold text-red-400">{publishError}</p>
+            <button
+              type="button"
+              onClick={() => setPublishError(null)}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface text-muted active:bg-surface-2"
+              aria-label={t("close")}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => setPublishError(null)}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface text-muted active:bg-surface-2"
-            aria-label={t("close")}
+            onClick={handleForceFullPublish}
+            disabled={publishing}
+            className="self-start rounded-full bg-red-500 px-4 py-2 text-xs font-bold text-white active:bg-red-600 disabled:opacity-60"
           >
-            <X className="h-4 w-4" />
+            {publishing ? "Publishing…" : "Force Full Publish"}
           </button>
         </div>
       )}
