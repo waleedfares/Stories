@@ -136,7 +136,7 @@ export const onRequestPost: PagesFunction = async (context) => {
               const res = await fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS_WITH_BASE64}&id=eq.${encodeURIComponent(id)}`, {
                 headers: supabaseHeaders,
               })
-              if (!res.ok) return [] as MenuRow[]
+              if (!res.ok) throw new Error(`Failed to fetch dirty row ${id}: HTTP ${res.status}`)
               return (await res.json()) as MenuRow[]
             }),
           )
