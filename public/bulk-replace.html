@@ -478,15 +478,8 @@ async function saveAll(startFrom = resumeIndex){
     }
     const publicPath = upData.path || st.path;
     log(`R2 uploaded ${id}: ${publicPath}`);
-    // Preserve base64: new dataUrl if staged, else lazy fetch old (keeps list cheap)
-    let base64ToSave = st.dataUrl || st.oldBase64 || null;
-    if(!base64ToSave){
-      try{
-        const r = await fetch(`${cfg.url}/rest/v1/menu?select=image_base64&id=eq.${encodeURIComponent(id)}&limit=1`,{headers:{apikey: cfg.anon, Authorization:`Bearer ${cfg.anon}`}});
-        const j = await r.json();
-        base64ToSave = j[0]?.image_base64?.startsWith("data:image/") ? j[0].image_base64 : null;
-      }catch{}
-    }
+    // Fix 2: staged bulk items always have dataUrl (new 800w webp); send it. No fallback fetch — COALESCE preserves if null.
+    const base64ToSave = st.dataUrl;
     const rpcBody = {
       p_pin: cfg.pin, p_id: id, p_title_en: st.item.title_en, p_title_ar: st.item.title_ar,
       p_description_en: st.item.description_en, p_description_ar: st.item.description_ar,
