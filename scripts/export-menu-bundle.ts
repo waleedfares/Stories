@@ -12,11 +12,12 @@ dotenv.config()
 
 const MENU_CACHE_CONTROL = "public, max-age=0, must-revalidate"
 const SHARD_CACHE_CONTROL = "public, max-age=31536000, immutable"
-// Fix 1: light columns — R2 is canonical for images, base64 fallback only for migration (see menu-bundle.ts)
+// Fix 1: CLI prebuild stays base64-first (zero-hop, ~2s) — edge (Worker) is R2-first for egress saving.
+// Build box cannot reliably fetch 135× R2 concurrently (hang at 2m27s). Keep edge R2-first in menu-bundle.ts.
 const MENU_COLUMNS_LIGHT =
   "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
-const MENU_COLUMNS = MENU_COLUMNS_LIGHT
 const MENU_COLUMNS_WITH_BASE64 = `${MENU_COLUMNS_LIGHT},image_base64`
+const MENU_COLUMNS = MENU_COLUMNS_WITH_BASE64
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
 
 function envValue(...keys: string[]): string {
@@ -164,29 +165,31 @@ async function main() {
   let fetchHit = 0
   let miss = 0
 
-  // Fix 1: prefer R2 fetch over base64 (R2 is canonical) — base64 fallback only for migration
+  // CLI prebuild: base64-first zero-hop (no 135× R2 fetch in build box). Edge stays R2-first in menu-bundle.ts
   const pendingFetches: Array<{ idx: number; promise: Promise<Buffer | null> }> = []
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
-    if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
-      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => {
-        if (b) return b
-        const raw = decodeBase64Image(row.image_base64)
-        if (raw && raw.length > 0) {
-          console.warn(`  R2 miss for ${row.id} image=${row.image} → base64 fallback`)
-          return raw
-        }
-        return null
-      }) })
+    const raw = decodeBase64Image(row.image_base64)
+    if (raw && raw.length > 0) {
+      tempBuffers[i] = raw
+      base64Hit++
+    } else if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
+      // Only if base64 missing — bounded R2 fetch with 8s timeout
+      pendingFetches.push({ idx: i, promise: (async () => {
+        const c = new AbortController()
+        const t = setTimeout(() => c.abort(), 8000)
+        try {
+          const url = buildR2Url(row.image, r2PublicUrl)
+          if (!url) return null
+          const res = await fetch(url, { signal: c.signal } as RequestInit)
+          if (!res.ok) return null
+          const ab = await res.arrayBuffer()
+          return ab.byteLength ? Buffer.from(ab) : null
+        } catch { return null } finally { clearTimeout(t) }
+      })() })
     } else {
-      const raw = decodeBase64Image(row.image_base64)
-      if (raw && raw.length > 0) {
-        tempBuffers[i] = raw
-        base64Hit++
-      } else {
-        tempBuffers[i] = null
-        miss++
-      }
+      tempBuffers[i] = null
+      miss++
     }
   }
   if (pendingFetches.length) {
@@ -293,11 +296,12 @@ async function main() {
   const metaJson = JSON.stringify(index)
   const metaBytes = new TextEncoder().encode(metaJson)
 
-  // Keep legacy monolithic for fallback verification (uses passthrough, not resized)
+  // Keep legacy monolithic for fallback verification (uses passthrough, not resized) — CLI base64-first
   const { bytes } = await buildMenuBin(
     categories as unknown as import("../functions/_shared/menu-json").CategoryRow[],
     menuRows as unknown as import("../functions/_shared/menu-json").MenuRow[],
     r2PublicUrl,
+    { preferR2: false },
   )
   const out = Buffer.from(bytes)
   if (miss === 0 && fetchHit === 0) console.log(`Decoded ${base64Hit}/${menuRows.length} from image_base64 (zero network hop)`)
@@ -396,9 +400,13 @@ async function main() {
     )
   }
   console.log(`Sync successful — customers will see the update immediately`)
+  // Fix build hang: close S3 keepAlive sockets so Node can exit
+  try { (client as unknown as { destroy?: () => void }).destroy?.() } catch {}
 }
 
-main().catch((e) => {
-  console.error(e instanceof Error ? e.message : String(e))
-  process.exitCode = 1
-})
+main()
+  .then(() => process.exit(0))
+  .catch((e) => {
+    console.error(e instanceof Error ? e.message : String(e))
+    process.exit(1)
+  })
