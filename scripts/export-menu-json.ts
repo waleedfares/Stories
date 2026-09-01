@@ -6,7 +6,10 @@ import { formatMenuPayload, type CategoryRow, type MenuRow } from "../functions/
 dotenv.config()
 
 const MENU_CACHE_CONTROL = "no-cache, must-revalidate"
-const MENU_COLUMNS = "id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
+// Fix 1: light columns — R2 is canonical for images
+const MENU_COLUMNS_LIGHT = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
+const MENU_COLUMNS = MENU_COLUMNS_LIGHT
+const MENU_COLUMNS_WITH_BASE64 = `${MENU_COLUMNS_LIGHT},image_base64`
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
 
 function envValue(...keys: string[]): string {

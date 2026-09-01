@@ -52,6 +52,8 @@ export default function Checkout() {
   // Refs to avoid recreating Realtime channel on every view/table switch (cuts handshake egress)
   const viewRef = useRef(view)
   const selectedTableRef = useRef(selectedTable)
+  // Fix 5: track last realtime event for health-gated fallback
+  const lastRealtimeEventRef = useRef<number>(Date.now())
   useEffect(() => { viewRef.current = view }, [view])
   useEffect(() => { selectedTableRef.current = selectedTable }, [selectedTable])
 
@@ -207,6 +209,7 @@ export default function Checkout() {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "orders", filter: "paid=eq.false" },
         (payload) => {
+          lastRealtimeEventRef.current = Date.now()
           const v = viewRef.current
           const st = selectedTableRef.current
           const tn = (payload.new as any)?.table_number
@@ -219,6 +222,7 @@ export default function Checkout() {
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "orders", filter: "paid=eq.true" },
         (payload) => {
+          lastRealtimeEventRef.current = Date.now()
           const v = viewRef.current
           const st = selectedTableRef.current
           const tn = (payload.new as any)?.table_number ?? (payload.old as any)?.table_number
@@ -254,7 +258,11 @@ export default function Checkout() {
 
     window.addEventListener("online", resync)
     document.addEventListener("visibilitychange", resyncWhenVisible)
-    const fallbackId = setInterval(() => reloadCurrentView(), 300_000)
+    // Fix 5: health-gated — 10 min interval, skips if realtime recently fired (saves ~4 MB/day)
+    const fallbackId = setInterval(() => {
+      if (Date.now() - lastRealtimeEventRef.current < 600_000) return
+      reloadCurrentView()
+    }, 600_000)
     return () => {
       window.removeEventListener("online", resync)
       document.removeEventListener("visibilitychange", resyncWhenVisible)

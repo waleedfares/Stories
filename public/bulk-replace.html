@@ -131,6 +131,9 @@
 </div>
 
 <script>
+// bulk-replace.html is intentionally hard-coded prod-only (same-origin, no CORS, not vite-bundled).
+// No staging env exists (single Supabase project, single R2 bucket). If second env appears, add ?r2= override in getCfg().
+// Kept hard-coded per Gap 4 decision — do not move to import.meta.env.
 const HARD_SUPABASE_URL = "https://doinkehdvtvqzcikwwos.supabase.co";
 const HARD_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRvaW5rZWhkdnR2cXpjaWt3d29zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4NzI0NzcsImV4cCI6MjEwMTQ0ODQ3N30.GG8nEnTA5I7rcy3YpnK0Wx2Iz2mScns4exgfPBsqgqE";
 const HARD_R2_PUBLIC_URL = "https://pub-673fc54195824933884d028194ebe1ca.r2.dev";
@@ -311,7 +314,8 @@ async function selectCategory(catId){
   const {url, anon} = getCfg();
   try{
     const q = encodeURIComponent(catId);
-    const res = await fetch(`${url}/rest/v1/menu?select=id,category,title_en,title_ar,description_en,description_ar,price,image,image_base64,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at&category=eq.${q}&limit=1000`,{
+    // Fix 1: light columns — image_base64 not needed (R2 is canonical, preview uses buildPublicImageUrl)
+    const res = await fetch(`${url}/rest/v1/menu?select=id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at&category=eq.${q}&limit=1000`,{
       headers:{apikey: anon, Authorization:`Bearer ${anon}`}
     });
     if(!res.ok) throw new Error(await res.text());

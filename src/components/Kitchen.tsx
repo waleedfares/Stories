@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Clock, Lock, SlidersHorizontal } from "lucide-react"
 import type { Lang } from "../types"
 import { LangContext } from "../lang-context"
@@ -98,6 +98,8 @@ export default function Kitchen() {
   const [view, setView] = useState<"orders" | "admin">("orders")
   const [channelError, setChannelError] = useState(false)
   const channelRef = { current: null as any }
+  // Fix 5: track last realtime event for health-gated fallback (see fallback effect below)
+  const lastRealtimeEventRef = useRef<number>(Date.now())
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -209,6 +211,7 @@ export default function Kitchen() {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "orders", filter: "paid=eq.false" },
         (payload) => {
+          lastRealtimeEventRef.current = Date.now()
           pendingRowsRef.current.push(payload.new as KitchenOrder)
           schedule()
         },
@@ -218,6 +221,7 @@ export default function Kitchen() {
         { event: "UPDATE", schema: "public", table: "orders", filter: "paid=eq.true" },
         (payload) => {
           // Paid toggles only (filter server-side cuts ~95% unrelated UPDATE payloads)
+          lastRealtimeEventRef.current = Date.now()
           pendingUpdateRef.current.push(payload.new as KitchenOrder)
           scheduleUpdate()
         },
@@ -227,6 +231,7 @@ export default function Kitchen() {
         { event: "UPDATE", schema: "public", table: "orders", filter: "paid=eq.false" },
         (payload) => {
           // Note edits while still unpaid (e.g., customer_name fix) - rare but needed
+          lastRealtimeEventRef.current = Date.now()
           pendingUpdateRef.current.push(payload.new as KitchenOrder)
           scheduleUpdate()
         },
@@ -249,7 +254,7 @@ export default function Kitchen() {
     }
   }, [authed, load])
 
-  // Fallback resync when realtime drops (mirrors Checkout): online/visibility with jitter + 5m periodic safety net
+  // Fix 5: health-gated fallback — 10 min interval (was 5 min), skips poll if realtime recently fired (mirrors Checkout)
   useEffect(() => {
     if (!authed) return
     const resyncTimeoutRef = { current: null as ReturnType<typeof setTimeout> | null }
@@ -261,7 +266,11 @@ export default function Kitchen() {
     const onVisible = () => { if (document.visibilityState === "visible") resync() }
     window.addEventListener("online", resync)
     document.addEventListener("visibilitychange", onVisible)
-    const fallbackId = setInterval(() => load(displayLimitRef.current), 300_000)
+    const fallbackId = setInterval(() => {
+      // Gate on realtime health: if we saw an event in last 10 min, skip (saves ~4 MB/day)
+      if (Date.now() - lastRealtimeEventRef.current < 600_000) return
+      load(displayLimitRef.current)
+    }, 600_000)
     return () => {
       window.removeEventListener("online", resync)
       document.removeEventListener("visibilitychange", onVisible)

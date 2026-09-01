@@ -126,18 +126,31 @@ async function buildShardedBundleIndex(
   let fetchHit = 0
   let miss = 0
 
+  // Fix 1: prefer R2 fetch over base64 — every uploaded image already lives in R2 (src/lib/upload.ts via /r2/upload).
+  // Base64 kept only as migration fallback for 2 weeks; after threshold miss==0 remove branch.
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
-    const raw = decodeBase64Image(row.image_base64)
-    if (raw && raw.length > 0) {
-      const resized = await resizeTo400WebP(raw)
-      tempBuffers[i] = resized
-      base64Hit++
-    } else if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
-      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => (b ? resizeTo400WebP(b) : null)) })
+    if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
+      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => {
+        if (b) return resizeTo400WebP(b)
+        const raw = decodeBase64Image(row.image_base64)
+        if (raw && raw.length > 0) {
+          console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
+          const r = await resizeTo400WebP(raw)
+          return r
+        }
+        return null
+      }) })
     } else {
-      tempBuffers[i] = null
-      miss++
+      const raw = decodeBase64Image(row.image_base64)
+      if (raw && raw.length > 0) {
+        const resized = await resizeTo400WebP(raw)
+        tempBuffers[i] = resized
+        base64Hit++
+      } else {
+        tempBuffers[i] = null
+        miss++
+      }
     }
   }
 
@@ -152,6 +165,7 @@ async function buildShardedBundleIndex(
       } else {
         tempBuffers[idx] = null
         miss++
+        console.warn(`[shard] R2 miss for row ${sortedRows[idx].id} image=${sortedRows[idx].image} → placeholder (miss)`)
       }
     }
   }
@@ -284,18 +298,29 @@ async function buildBundleIndex(
   let fetchHit = 0
   let miss = 0
 
+  // Fix 1: prefer R2 fetch over base64 (see buildShardedBundleIndex)
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
-    const raw = decodeBase64Image(row.image_base64)
-    if (raw && raw.length > 0) {
-      const resized = await resizeTo400WebP(raw)
-      tempBuffers[i] = resized
-      base64Hit++
-    } else if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
-      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => (b ? resizeTo400WebP(b) : null)) })
+    if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
+      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => {
+        if (b) return resizeTo400WebP(b)
+        const raw = decodeBase64Image(row.image_base64)
+        if (raw && raw.length > 0) {
+          console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
+          return resizeTo400WebP(raw)
+        }
+        return null
+      }) })
     } else {
-      tempBuffers[i] = null
-      miss++
+      const raw = decodeBase64Image(row.image_base64)
+      if (raw && raw.length > 0) {
+        const resized = await resizeTo400WebP(raw)
+        tempBuffers[i] = resized
+        base64Hit++
+      } else {
+        tempBuffers[i] = null
+        miss++
+      }
     }
   }
 
@@ -310,6 +335,7 @@ async function buildBundleIndex(
       } else {
         tempBuffers[idx] = null
         miss++
+        console.warn(`[shard] R2 miss for row ${sortedRows[idx].id} image=${sortedRows[idx].image} → placeholder (miss)`)
       }
     }
   }
@@ -393,18 +419,29 @@ export async function buildMenuBin(
   let fetchHit = 0
   let miss = 0
 
+  // Fix 1: prefer R2 fetch over base64 (see buildShardedBundleIndex)
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
-    const raw = decodeBase64Image(row.image_base64)
-    if (raw && raw.length > 0) {
-      const resized = await resizeTo400WebP(raw)
-      tempBuffers[i] = resized
-      base64Hit++
-    } else if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
-      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => (b ? resizeTo400WebP(b) : null)) })
+    if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
+      pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => {
+        if (b) return resizeTo400WebP(b)
+        const raw = decodeBase64Image(row.image_base64)
+        if (raw && raw.length > 0) {
+          console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
+          return resizeTo400WebP(raw)
+        }
+        return null
+      }) })
     } else {
-      tempBuffers[i] = null
-      miss++
+      const raw = decodeBase64Image(row.image_base64)
+      if (raw && raw.length > 0) {
+        const resized = await resizeTo400WebP(raw)
+        tempBuffers[i] = resized
+        base64Hit++
+      } else {
+        tempBuffers[i] = null
+        miss++
+      }
     }
   }
 
@@ -419,6 +456,7 @@ export async function buildMenuBin(
       } else {
         tempBuffers[idx] = null
         miss++
+        console.warn(`[shard] R2 miss for row ${sortedRows[idx].id} image=${sortedRows[idx].image} → placeholder (miss)`)
       }
     }
   }

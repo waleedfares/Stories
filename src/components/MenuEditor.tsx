@@ -3,7 +3,7 @@ import type { ChangeEvent, ReactNode } from "react"
 import { ArrowLeft, Check, Edit3, Loader2, Plus, Power, Search, Trash2, UploadCloud, X } from "lucide-react"
 import { useLang } from "../lang-context"
 import { kitchenStrings } from "../kitchen-i18n"
-import { deleteCategory, deleteMenuItem, fetchMenu, fetchMenuItemImageBase64, insertCategory, insertMenuItem, updateMenuItem, updateMenuItemAuto, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty } from "../lib/supabase"
+import { deleteCategory, deleteMenuItem, fetchMenu, insertCategory, insertMenuItem, updateMenuItem, updateMenuItemAuto, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
 import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
 import { blobToDataUrl, compressImageToBudget } from "../lib/images"
@@ -268,6 +268,7 @@ interface ItemForm {
   price: string
   image: string
   imageBase64: string | null
+  clearImage: boolean
   hours: number[]
   isAvailable: boolean
   modifiers: ModifierGroup[]
@@ -521,6 +522,7 @@ function ItemEditModal({
     price: String(item.price),
     image: item.image?.startsWith("data:image/") ? "" : (item.image ?? ""),
     imageBase64: item.imageBase64 ?? (item.image?.startsWith("data:image/") ? item.image : null),
+    clearImage: false,
     hours: windowsToHours(item.notServedWindows ?? []),
     isAvailable: item.isAvailable !== false,
     modifiers: (item.modifiers ?? []).map((g) => ({
@@ -569,9 +571,10 @@ function ItemEditModal({
         return
       }
 
-      let imageToSave = form.image.trim() || null
-      let imageBase64ToSave: string | null = form.imageBase64 ?? null
+      let imageToSave: string | null | undefined = form.image.trim() || null
+      let imageBase64ToSave: string | null | undefined = form.imageBase64 ?? null
       let oldImagePath: string | undefined
+      const isClear = form.clearImage === true
 
       if (stagedImage) {
         const result = await uploadMenuItemImage(stagedImage.blob, stagedImage.path, item.image)
@@ -583,28 +586,34 @@ function ItemEditModal({
         imageToSave = result.path!
         imageBase64ToSave = stagedImage.dataUrl
         oldImagePath = result.oldPath
-      } else if (mode === "edit" && imageBase64ToSave == null) {
-        // Preserve existing base64 without re-fetching 6MB list (Option A)
-        try {
-          imageBase64ToSave = await fetchMenuItemImageBase64(item.id)
-        } catch (e) {
-          logError(e, "menu-editor preserve-base64")
-          imageBase64ToSave = null
-        }
+      } else if (isClear) {
+        // Explicit clear — send NULL with p_clear_image=true (Fix 2)
+        imageToSave = null
+        imageBase64ToSave = null
+        // Also delete old storage object after successful RPC (handled below)
+        if (item.image) oldImagePath = extractStoragePath(item.image)
+      } else {
+        // Preserve existing image via COALESCE — zero egress (Fix 2, no fetchMenuItemImageBase64)
+        imageToSave = undefined as unknown as string | null
+        imageBase64ToSave = undefined as unknown as string | null
       }
 
-      const fields = {
+      const commonFields = {
         title_en: form.titleEn,
         title_ar: form.titleAr,
         description_en: form.descEn,
         description_ar: form.descAr,
         price,
-        image: imageToSave,
-        image_base64: imageBase64ToSave,
         not_served_windows: windows,
         is_available: form.isAvailable,
         modifiers: form.modifiers,
       }
+      const imageFields = stagedImage
+        ? { image: imageToSave as string | null, image_base64: imageBase64ToSave as string | null, clearImage: false }
+        : isClear
+          ? { image: null as string | null, image_base64: null as string | null, clearImage: true }
+          : { image: undefined as unknown as string | null, image_base64: undefined as unknown as string | null, clearImage: false }
+      const updateFields: import("../lib/supabase").MenuUpdate = { ...commonFields, ...imageFields }
       const hasImageChangeForSave = !!stagedImage
       const hasAvailabilityChangeForSave =
         mode !== "create" &&
@@ -612,10 +621,23 @@ function ItemEditModal({
           JSON.stringify(windows) !== JSON.stringify(item.notServedWindows ?? []))
       const res =
         mode === "create"
-          ? await insertMenuItem(pin, { id: item.id, category: form.category, ...fields })
+          ? await insertMenuItem(pin, {
+              id: item.id,
+              category: form.category,
+              title_en: commonFields.title_en,
+              title_ar: commonFields.title_ar,
+              description_en: commonFields.description_en,
+              description_ar: commonFields.description_ar,
+              price: commonFields.price,
+              image: stagedImage ? (imageToSave as string | null) : null,
+              image_base64: stagedImage ? (imageBase64ToSave as string | null) : null,
+              not_served_windows: commonFields.not_served_windows,
+              is_available: commonFields.is_available,
+              modifiers: commonFields.modifiers,
+            })
           : hasAvailabilityChangeForSave
-            ? await updateMenuItemAuto(pin, item.id, fields)
-            : await updateMenuItem(pin, item.id, fields)
+            ? await updateMenuItemAuto(pin, item.id, updateFields)
+            : await updateMenuItem(pin, item.id, updateFields)
       if (res.warning) {
         setSaveError(res.warning)
         if (uploadedPath) await deleteStorageObject(uploadedPath)
@@ -685,7 +707,7 @@ function ItemEditModal({
       const previewUrl = URL.createObjectURL(blob)
       if (stagedImage) URL.revokeObjectURL(stagedImage.url)
       setStagedImage({ url: previewUrl, path, blob, dataUrl })
-      patch({ image: previewUrl, imageBase64: dataUrl })
+      patch({ image: previewUrl, imageBase64: dataUrl, clearImage: false })
     } catch {
       setUploadError("Failed to process image")
     } finally {
@@ -881,6 +903,20 @@ function ItemEditModal({
                       )}
                       {uploading ? t("uploading") : t("uploadPhoto")}
                     </label>
+                    {!uploading && (form.imageBase64 ?? form.image) && !stagedImage && !form.clearImage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          patch({ image: "", imageBase64: null, clearImage: true })
+                        }}
+                        className="inline-flex w-fit items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/20"
+                      >
+                        <X className="h-3 w-3" /> {t("removeImage") ?? "Remove image"}
+                      </button>
+                    )}
+                    {form.clearImage && (
+                      <p className="text-xs font-semibold text-amber-400">Image will be removed on save</p>
+                    )}
                     {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
                   </div>
                 </div>
@@ -1158,23 +1194,16 @@ function ItemCard({
         setAvailabilityError("Session expired. Please log in again.")
         return
       }
-      // Preserve base64 without re-fetching 6MB list (Option A)
-      let preservedBase64 = item.imageBase64 ?? (item.image?.startsWith("data:image/") ? item.image : null)
-      if (!preservedBase64) {
-        try {
-          preservedBase64 = await fetchMenuItemImageBase64(item.id)
-        } catch (e) {
-          logError(e, "menu-editor preserve-base64-toggle")
-        }
-      }
+      // Fix 2: preserve image via COALESCE — zero egress, no fetchMenuItemImageBase64 needed
       const res = await updateMenuItemAuto(pin, item.id, {
         title_en: item.title.en,
         title_ar: item.title.ar,
         description_en: item.description.en,
         description_ar: item.description.ar,
         price: item.price,
-        image: item.image?.startsWith("data:image/") ? null : (item.image ?? null),
-        image_base64: preservedBase64,
+        // Omit image fields — COALESCE preserves existing (Fix 2)
+        image: undefined as unknown as string | null,
+        image_base64: undefined as unknown as string | null,
         not_served_windows: item.notServedWindows ?? [],
         is_available: nextAvailable,
         modifiers: item.modifiers ?? [],

@@ -107,6 +107,7 @@ export const kitchenStrings = {
     ar: "يتم ضغط الصور تلقائيًا (~800 بكسل). استبدال الصورة يحذف القديمة تلقائيًا.",
   },
   noImage: { en: "No image", ar: "لا توجد صورة" },
+  removeImage: { en: "Remove image", ar: "إزالة الصورة" },
   changePassphrase: { en: "Change Kitchen Passphrase", ar: "تغيير عبارة مرور المطبخ" },
   currentPassphrase: { en: "Current Passphrase", ar: "عبارة المرور الحالية" },
   newPassphrase: { en: "New Passphrase", ar: "عبارة المرور الجديدة" },

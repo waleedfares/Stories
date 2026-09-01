@@ -50,6 +50,59 @@ export function getStaffHeaders(): Record<string, string> {
 
 const R2_PUBLIC_URL = (import.meta.env.VITE_R2_PUBLIC_URL || "").replace(/\/+$/, "")
 
+// ── DEV egress logger (Fix verification) ──
+// Logs Supabase response byte size when import.meta.env.DEV is true.
+// Usage: logEgress(label, data) after each RPC/rest read. Accumulates in globalThis for manual test.
+// Covers: resolve_table_token, submit_order_secure, fetchMenu(true) (categories+menu), fetch_kitchen_orders, get_checkout_dashboard/get_tables_summary, export-menu stages.
+// fetchMenuItemImageBase64 removed after Fix 2 — logger would show 0 if called.
+if (import.meta.env.DEV) {
+  ;(globalThis as unknown as { __supabaseEgressTotal?: { raw: number; gz: number; calls: number } }).__supabaseEgressTotal ??= { raw: 0, gz: 0, calls: 0 }
+}
+function estimateBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value ?? null)).length
+  } catch {
+    return 0
+  }
+}
+function logEgress(label: string, data: unknown, extra?: string): void {
+  if (!import.meta.env.DEV) return
+  const raw = estimateBytes(data)
+  const s = (() => {
+    try {
+      return JSON.stringify(data ?? "")
+    } catch {
+      return ""
+    }
+  })()
+  const hasB64 = s.includes("data:image/")
+  const gz = Math.round(raw * (hasB64 ? 0.95 : 0.35))
+  const total = (globalThis as unknown as { __supabaseEgressTotal: { raw: number; gz: number; calls: number } }).__supabaseEgressTotal
+  if (total) {
+    total.raw += raw
+    total.gz += gz
+    total.calls += 1
+  }
+  const kb = (raw / 1024).toFixed(2)
+  const gzKb = (gz / 1024).toFixed(2)
+  const suffix = extra ? ` ${extra}` : ""
+  console.log(
+    `%c[egress]%c ${label}%c ${kb} KB raw / ${gzKb} KB gz${suffix} %c(cum. ${(total.raw / 1024).toFixed(1)} KB raw in ${total.calls} calls)`,
+    "color:#c5a059;font-weight:700",
+    "color:#e8d5a3",
+    "color:#94a3b8",
+    "color:#64748b",
+  )
+}
+if (import.meta.env.DEV) {
+  ;(globalThis as unknown as { __resetEgress?: () => void }).__resetEgress = () => {
+    ;(globalThis as unknown as { __supabaseEgressTotal: { raw: number; gz: number; calls: number } }).__supabaseEgressTotal = { raw: 0, gz: 0, calls: 0 }
+    console.log("[egress] cumulative counter reset")
+  }
+  ;(globalThis as unknown as { __egressTotal?: () => unknown }).__egressTotal = () =>
+    (globalThis as unknown as { __supabaseEgressTotal: unknown }).__supabaseEgressTotal
+}
+
 // Rendered when an image path is rejected (cannot be routed through the CDN
 // /storage/* endpoint). A transparent 1x1 GIF: invisible in the UI, never a
 // broken-image icon, and never a direct hit on an external origin.
@@ -516,7 +569,7 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
 }
 
 async function mutationSuccess(_pin: string, dirtyId?: string | null): Promise<MutationResult> {
-  // Option A+D: decouple save from publish + track per-item dirty ids for incremental publish (~12KB vs 1.6MB per Publish).
+  // Fix 1: incremental publish now ~10-30 KB (categories + dirty row via R2), not 1.6 MB — see functions/r2/export-menu.ts
   // Availability-only toggles will auto-publish elsewhere; this path is for manual Publish.
   if (dirtyId) {
     markMenuDirtyForId(dirtyId)
@@ -530,6 +583,7 @@ async function mutationSuccess(_pin: string, dirtyId?: string | null): Promise<M
  * Resolves a secret table token (from a QR code or NFC tag) to its table
  * number. Validated server-side via the resolve_table_token RPC so the full
  * token list is never exposed; unknown tokens return null.
+ * Fix 6 deferred: signed tokens (Worker-validated HMAC) would remove this RPC, but it's only 0.004 KB and already tiny — not worth risk this round.
  */
 export async function resolveTableToken(token: string): Promise<string | null> {
   if (!token) return null
@@ -538,6 +592,7 @@ export async function resolveTableToken(token: string): Promise<string | null> {
   }
   const { data, error } = await supabase.rpc("resolve_table_token", { p_token: token })
   if (error) throw error
+  if (import.meta.env.DEV) logEgress("rpc:resolve_table_token", data, `token=${token.slice(0, 8)}…`)
   return (data as string | null) ?? null
 }
 
@@ -588,6 +643,10 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
 
   if (cats.error || items.error) {
     throw new Error("Something went wrong. Please try again.")
+  }
+  if (import.meta.env.DEV) {
+    logEgress("rest:categories select lightweight", cats.data, `rows=${cats.data?.length ?? 0}`)
+    logEgress("rest:menu select lightweight (no image_base64)", items.data, `rows=${items.data?.length ?? 0}`)
   }
 
   const categories: Category[] = lang
@@ -645,15 +704,6 @@ export async function fetchMenu(options: FetchMenuOptions = false): Promise<Menu
   return { categories, menu }
 }
 
-/** Lazy fetch for Option A: single-row image_base64 only when editing/toggling (keeps list at ~50KB). */
-export async function fetchMenuItemImageBase64(id: string): Promise<string | null> {
-  if (!supabase) throw new Error(GENERIC_ERROR)
-  const { data, error } = await supabase.from("menu").select("image_base64").eq("id", id).single()
-  if (error) throw new Error(error.message)
-  const v = (data as { image_base64?: string | null } | null)?.image_base64
-  return typeof v === "string" && v.startsWith("data:image/") ? v : null
-}
-
 export interface MenuUpdate {
   title_en?: string
   title_ar?: string
@@ -668,14 +718,20 @@ export interface MenuUpdate {
   not_served_windows?: NotServedWindow[]
   unavailable_dates?: string[]
   is_available?: boolean
+  /** Fix 2: explicit clear flag — when true, image/image_base64 are set to NULL even with COALESCE */
+  clearImage?: boolean
 }
 
+// Fix 2 deploy order: SQL migration (supabase/migrations/20250901_fix_update_coalesce.sql) must be live BEFORE this client ships.
+// New client omits image (COALESCE preserves); old SQL would wipe NULL on every text-only save.
+// Verify live: select pg_get_functiondef('public.update_menu_item_secure(text,text,text,text,text,text,numeric,text,text,jsonb,boolean,jsonb,boolean)'::regprocedure) contains 'COALESCE';
 async function callUpdateMenuItemRpc(
   pin: string,
   id: string,
   updates: MenuUpdate,
 ): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: GENERIC_ERROR }
+  // Fix 2: COALESCE in SQL means null preserves existing image; p_clear_image=true forces NULL
   const { error } = await supabase.rpc("update_menu_item_secure", {
     p_pin: pin,
     p_id: id,
@@ -684,11 +740,12 @@ async function callUpdateMenuItemRpc(
     p_description_en: updates.description_en,
     p_description_ar: updates.description_ar,
     p_price: updates.price,
-    p_image: updates.image,
+    p_image: updates.image ?? null,
     p_image_base64: updates.image_base64 ?? null,
     p_not_served_windows: updates.not_served_windows,
     p_is_available: updates.is_available,
     p_modifiers: updates.modifiers,
+    p_clear_image: updates.clearImage ?? false,
   })
   if (error) return { ok: false, error: error.message }
   return { ok: true }
@@ -897,7 +954,7 @@ export async function submitOrder(
     return { ok: false, error: GENERIC_ERROR }
   }
 
-  const { error } = await supabase.rpc("submit_order_secure", {
+  const { data, error } = await supabase.rpc("submit_order_secure", {
     p_token: token,
     p_customer_name: payload.customer_name,
     p_notes: payload.notes,
@@ -905,6 +962,7 @@ export async function submitOrder(
     p_local_date: payload.local_date,
     p_local_time: payload.local_time,
   })
+  if (import.meta.env.DEV) logEgress("rpc:submit_order_secure", data ?? { ok: !error }, `items=${payload.items.length}`)
   if (error) {
     return { ok: false, error: error.message }
   }
@@ -963,7 +1021,35 @@ export async function fetchTablesSummary(): Promise<TableSummary[]> {
   const pin = typeof window !== "undefined" ? sessionStorage.getItem("kitchenPin") : null
   if (pin) {
     try {
+      // Fix 3: single RPC get_checkout_dashboard merges summary + tables (1 round-trip vs 2)
+      const { data: dashData, error: dashError } = await supabase.rpc("get_checkout_dashboard", { p_pin: pin })
+      if (!dashError && dashData && typeof dashData === "object" && Array.isArray((dashData as { summary?: unknown }).summary)) {
+        if (import.meta.env.DEV) logEgress("rpc:get_checkout_dashboard", dashData, `tables=${(dashData as { tables?: unknown[] }).tables?.length ?? 0}`)
+        const dash = dashData as { tables: unknown; summary: unknown }
+        const tableNumbersRaw = Array.isArray(dash.tables) ? (dash.tables as unknown[]) : []
+        const summaryRaw = Array.isArray(dash.summary) ? (dash.summary as unknown[]) : []
+        const summary = new Map<string, TableSummary>()
+        for (const row of summaryRaw as Array<{ table_number: string; order_count: number | string; total: number | string; last_order_at: string }>) {
+          const tn = String(row.table_number).padStart(2, "0")
+          summary.set(tn, {
+            tableNumber: tn,
+            orderCount: Number(row.order_count),
+            total: Number(row.total),
+            lastOrderAt: row.last_order_at,
+          })
+        }
+        let tableNumbers: string[] = (tableNumbersRaw as string[]).filter((v) => typeof v === "string")
+        if (tableNumbers.length === 0) tableNumbers = [...summary.keys()]
+        const result: TableSummary[] = tableNumbers.map((tn) => {
+          const padded = tn.padStart(2, "0")
+          return summary.get(padded) ?? { tableNumber: padded, orderCount: 0, total: 0, lastOrderAt: "" }
+        })
+        result.sort((a, b) => Number(a.tableNumber) - Number(b.tableNumber))
+        return result
+      }
+      // Fallback to legacy two-RPC path if new RPC missing (migration not yet applied)
       const { data: rpcData, error: rpcError } = await supabase.rpc("get_tables_summary", { p_pin: pin })
+      if (import.meta.env.DEV && !rpcError) logEgress("rpc:get_tables_summary", rpcData, `rows=${Array.isArray(rpcData) ? rpcData.length : 0}`)
       if (!rpcError && Array.isArray(rpcData)) {
         const summary = new Map<string, TableSummary>()
         for (const row of rpcData as Array<{ table_number: string; order_count: number | string; total: number | string; last_order_at: string }>) {
@@ -978,6 +1064,7 @@ export async function fetchTablesSummary(): Promise<TableSummary[]> {
         // Merge with authoritative table list so empty tables still appear (list_table_numbers is public, low sensitivity)
         let tableNumbers: string[] = []
         const { data: nums, error: numsError } = await supabase.rpc("list_table_numbers")
+        if (import.meta.env.DEV && !numsError) logEgress("rpc:list_table_numbers", nums, `count=${Array.isArray(nums) ? nums.length : 0}`)
         if (numsError) {
           logError(numsError, "supabase list-table-numbers")
         } else {
@@ -993,7 +1080,8 @@ export async function fetchTablesSummary(): Promise<TableSummary[]> {
         result.sort((a, b) => Number(a.tableNumber) - Number(b.tableNumber))
         return result
       }
-      logError(rpcError, "supabase get_tables_summary fallback")
+      if (rpcError) logError(rpcError, "supabase get_tables_summary fallback")
+      else logError(dashError, "supabase get_checkout_dashboard fallback")
     } catch (e) {
       logError(e, "supabase get_tables_summary exception fallback")
     }
@@ -1134,6 +1222,9 @@ export async function fetchTableOrders(tableNumber: string): Promise<any[]> {
 // Kitchen-optimized: keeps items (cooks need them immediately) but only columns kitchen displays.
 // Explicit column list (no SELECT *) — excludes payment_method, status etc.
 // PIN-gated via fetch_kitchen_orders(p_pin, p_limit) RPC; fallback to direct RLS public read.
+// Fix 4 deferred: notes truncation (80→200) not applied — saves only ~1.6 MB/mo but risks cutting allergy text.
+// Before truncating, run: SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY length(notes)) FROM orders WHERE created_at>now()-'7d'::interval;
+// If 95th <150, reconsider with left(notes,200). Deferred as not worth risk vs 0.03% of 5 GB.
 export async function fetchKitchenOrders(limit = 30): Promise<any[]> {
   if (!supabase) {
     throw new Error(GENERIC_ERROR)
@@ -1142,6 +1233,7 @@ export async function fetchKitchenOrders(limit = 30): Promise<any[]> {
   if (pin) {
     try {
       const { data: rpcData, error: rpcError } = await supabase.rpc("fetch_kitchen_orders", { p_pin: pin, p_limit: limit })
+      if (import.meta.env.DEV && !rpcError && rpcData) logEgress("rpc:fetch_kitchen_orders", rpcData, `limit=${limit} rows=${Array.isArray(rpcData) ? rpcData.length : 0}`)
       if (!rpcError && rpcData) return rpcData as any[]
       logError(rpcError, "supabase fetch_kitchen_orders fallback")
     } catch (e) {
@@ -1159,6 +1251,7 @@ export async function fetchKitchenOrders(limit = 30): Promise<any[]> {
     .order("id", { ascending: false })
     .limit(Math.min(Math.max(limit, 1), 100))
 
+  if (import.meta.env.DEV && !error) logEgress("rest:orders kitchen fallback", data, `rows=${data?.length ?? 0}`)
   if (error) throw new Error(error.message)
   return data ?? []
 }

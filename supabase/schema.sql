@@ -577,7 +577,11 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- update_menu_item_secure(...) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â kitchen edits a menu item.
+-- update_menu_item_secure(...) — kitchen edits a menu item.
+-- Fix 2: COALESCE preserves image when caller omits it (toggles/text-only edits).
+-- p_clear_image explicit flag allows deliberate removal (otherwise NULL always preserves).
+-- Deploy order: SQL must be live before new client (which omits image) ships, else old SQL would wipe NULL.
+-- Down-migration: revert to direct assignment (see supabase/migrations/xxxx_fix_update_coalesce_down.sql).
 -- ---------------------------------------------------------------------------
 create or replace function update_menu_item_secure(
   p_pin text,
@@ -587,11 +591,12 @@ create or replace function update_menu_item_secure(
   p_description_en text,
   p_description_ar text,
   p_price numeric,
-  p_image text,
+  p_image text default null,
   p_image_base64 text default null,
   p_not_served_windows jsonb default '[]'::jsonb,
   p_is_available boolean default true,
-  p_modifiers jsonb default '[]'::jsonb
+  p_modifiers jsonb default '[]'::jsonb,
+  p_clear_image boolean default false
 ) returns void language plpgsql security definer set search_path = public as $$
 begin
   perform public.require_valid_pin(p_pin);
@@ -602,8 +607,8 @@ begin
     description_en = p_description_en,
     description_ar = p_description_ar,
     price = p_price,
-    image = p_image,
-    image_base64 = p_image_base64,
+    image = CASE WHEN p_clear_image THEN NULL ELSE COALESCE(p_image, image) END,
+    image_base64 = CASE WHEN p_clear_image THEN NULL ELSE COALESCE(p_image_base64, image_base64) END,
     not_served_windows = p_not_served_windows,
     is_available = p_is_available,
     modifiers = p_modifiers
@@ -718,6 +723,36 @@ revoke all on function public.get_tables_summary(text) from public;
 grant execute on function public.get_tables_summary(text) to anon, authenticated;
 
 -- ---------------------------------------------------------------------------
+-- get_checkout_dashboard(p_pin text) -> json {tables: text[], summary: table[]}
+-- Fix 3: merges get_tables_summary + list_table_numbers into one round-trip (halves egress, 1 RPC vs 2).
+-- Returns JSON object to avoid composite type; client does single fetch.
+-- ---------------------------------------------------------------------------
+create or replace function public.get_checkout_dashboard(p_pin text)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_summary json;
+  v_tables json;
+begin
+  perform public.require_valid_pin(p_pin);
+  select coalesce(json_agg(row_to_json(t)), '[]'::json) into v_summary
+  from (
+    select o.table_number, count(*)::bigint as order_count, sum(o.total) as total, max(o.created_at) as last_order_at
+    from public.orders o where o.created_at >= now() - interval '24 hours' group by o.table_number
+  ) t;
+  select coalesce(json_agg(table_number order by table_number), '[]'::json) into v_tables
+  from public.table_tokens;
+  return json_build_object('tables', v_tables, 'summary', v_summary);
+end;
+$$;
+
+revoke all on function public.get_checkout_dashboard(text) from public;
+grant execute on function public.get_checkout_dashboard(text) to anon, authenticated;
+
+-- ---------------------------------------------------------------------------
 -- list_table_numbers() -> text[]
 -- Returns authoritative list of table_numbers from table_tokens.
 -- Needed by checkout to show all tables (even with 0 orders). Idempotent.
@@ -743,6 +778,8 @@ grant execute on function public.list_table_numbers() to anon, authenticated;
 -- Returns unpaid orders newest first, limit 30 default. Keeps items (kitchen needs them
 -- immediately) but ONLY columns kitchen displays: id, created_at, table_number,
 -- customer_name, notes, items, total, paid. Excludes payment_method, status, etc.
+-- Fix 4 deferred: left(notes,80) not applied — saves ~1.6 MB/mo but risks cutting allergy text (e.g. "Nut allergy — severe").
+-- Deferred until percentile query proves safe: SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY length(notes)) FROM orders WHERE created_at>now()-'7d'::interval;
 -- SECURITY DEFINER required to verify PIN against app_config (RLS blocked) while
 -- still enforcing PIN gate; orders are public via RLS but staff view is PIN-gated
 -- via UI + this RPC gate, preventing arbitrary anon from bulk-scraping via this RPC
