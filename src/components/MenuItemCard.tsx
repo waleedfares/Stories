@@ -34,7 +34,7 @@ export default function MenuItemCard({
       type="button"
       onClick={() => onSelect(item)}
       style={{ "--menu-card-delay": animationDelay } as CSSProperties}
-      className="animate-menu-card-enter group flex w-full flex-col overflow-hidden rounded-2xl border border-gold/15 bg-surface/60 text-start transition-colors active:scale-[0.98]"
+      className="animate-menu-card-enter group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-gold/15 bg-surface/60 text-start transition-colors active:scale-[0.98]"
     >
       {(() => {
         const imageUrl = (item as unknown as { imageUrl?: string }).imageUrl
@@ -71,7 +71,7 @@ export default function MenuItemCard({
         )
       })()}
 
-      <div className="flex min-w-0 flex-col p-3">
+      <div className="flex min-w-0 flex-col p-3 min-h-[4.25rem]">
         <div className="flex items-start justify-between gap-2">
           <h3
             className={
