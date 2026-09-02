@@ -1469,29 +1469,65 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
 
   async function handleDeleteCategory(id: string) {
     setCatError(null)
+    setPublishError(null)
+    const snapshot = data
     try {
       const pin = sessionStorage.getItem("kitchenPin")
       if (!pin) {
         setCatError("Session expired. Please log in again.")
         return
       }
-      // Collect image URLs for items in this category before deletion
+      // Collect image paths before optimistic splice (need original data)
       const itemsInCategory = data?.menu.filter((m) => m.category === id) ?? []
       const imagePaths = itemsInCategory
         .filter((item) => item.image)
         .map((item) => extractStoragePath(item.image!))
+      // Optimistic local cleanup — category disappears instantly in admin UI
+      setData((curr) => {
+        if (!curr) return curr
+        return {
+          categories: curr.categories.filter((c) => c.id !== id),
+          menu: curr.menu.filter((m) => m.category !== id),
+        }
+      })
+      setConfirmingDeleteCat(null)
       const res = await deleteCategory(pin, id)
-      if (res.ok) {
-        // Parallel deletes to cut egress/await time vs serial loop (saves ~ N* RTT)
-        const results = await Promise.all(imagePaths.map((path) => deleteStorageObject(path)))
-        results.forEach((del) => { if (!del.ok) logError(del.error, "menu-editor delete-category-image") })
-        setConfirmingDeleteCat(null)
-        load()
-      } else {
+      if (!res.ok) {
+        // Roll back optimistic state on DB failure (FK, PIN, network)
+        if (snapshot) setData(snapshot)
         setCatError(res.error ?? "Failed")
         setConfirmingDeleteCat(null)
+        return
+      }
+      // DB delete succeeded — delete storage blobs in background (non-blocking)
+      void Promise.all(imagePaths.map((path) => deleteStorageObject(path))).then((results) => {
+        results.forEach((del) => {
+          if (!del.ok) logError(del.error, "menu-editor delete-category-image")
+        })
+      })
+      // Auto-publish full bundle so storefront (R2 menu.json + menu-meta.json + shards) reflects deletion
+      // deleteCategory() already called markMenuDirtyFull(); publishMenuJson does full LIGHT rebuild
+      setPublishing(true)
+      try {
+        const pub = await publishMenuJson(pin)
+        if (pub.ok) {
+          setPublishSuccess(true)
+          setPublishWarning(null)
+          setTimeout(() => setPublishSuccess(false), 2000)
+          queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+        } else {
+          // Keep dirty flag for manual retry; admin list already optimistically cleaned
+          setPublishError(pub.error ?? "Publish failed — category removed from DB but storefront still shows old menu. Tap Publish to retry.")
+        }
+      } catch (e) {
+        setPublishError(e instanceof Error ? e.message : String(e))
+      } finally {
+        setPublishing(false)
+        // Re-validate from Supabase to guarantee consistency with concurrent edits
+        load()
       }
     } catch {
+      if (snapshot) setData(snapshot)
       setCatError("Network error")
       setConfirmingDeleteCat(null)
     }
