@@ -109,12 +109,18 @@ export function useSplitMenu(
       let normRaw: BundleMenuItem[] = []
 
       try {
-        const res = await fetch(resolvedMetaUrl, {
+        // Edge-proof: `cache: "no-store"` bypasses the browser cache but NOT the
+        // Cloudflare edge in front of R2. A per-load `t=` query makes each page
+        // load a cache MISS at the edge, so a browser reload right after the
+        // kitchen publishes always reads the freshly-written menu-meta.json.
+        // (Shards stay hash-named + immutable — safe to keep edge-cached.)
+        const bustedMetaUrl = `${resolvedMetaUrl}${resolvedMetaUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
+        const res = await fetch(bustedMetaUrl, {
           cache: "no-store",
           headers: { Accept: "application/json", "Cache-Control": "no-cache, no-store, must-revalidate", Pragma: "no-cache" },
         })
         if (import.meta.env.DEV) {
-          console.log(`[split] fetch meta ${resolvedMetaUrl} → ${res.status} ${res.statusText}`, {
+          console.log(`[split] fetch meta ${bustedMetaUrl} → ${res.status} ${res.statusText}`, {
             ct: res.headers.get("content-type"),
             cl: res.headers.get("content-length"),
             cc: res.headers.get("cache-control"),

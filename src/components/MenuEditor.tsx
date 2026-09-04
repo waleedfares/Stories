@@ -1188,22 +1188,54 @@ function ItemCard({
   const t = (k: keyof typeof kitchenStrings) => kitchenStrings[k][lang]
   const queryClient = useQueryClient()
   const [modalOpen, setModalOpen] = useState(false)
-  const [availabilitySaving, setAvailabilitySaving] = useState(false)
   const [availabilityError, setAvailabilityError] = useState<string | null>(null)
+  // Optimistic sync state: idle → syncing → saved (auto-clears) | failed (revert + retry)
+  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "saved" | "failed">("idle")
+  const [failedTarget, setFailedTarget] = useState<boolean | null>(null)
   const availabilityRequestRef = useRef(false)
+  const savedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const isManuallyAvailable = item.isAvailable !== false
+  const isSyncing = syncStatus === "syncing"
 
-  async function handleQuickAvailabilityToggle() {
+  useEffect(() => {
+    return () => {
+      if (savedTimeoutRef.current) clearTimeout(savedTimeoutRef.current)
+    }
+  }, [])
+
+  function scheduleSavedClear() {
+    if (savedTimeoutRef.current) clearTimeout(savedTimeoutRef.current)
+    savedTimeoutRef.current = setTimeout(() => setSyncStatus("idle"), 2000)
+  }
+
+  async function handleQuickAvailabilityToggle(retryTarget?: boolean) {
     if (availabilityRequestRef.current) return
-    const nextAvailable = !isManuallyAvailable
+    const prevAvailable = item.isAvailable !== false
+    const nextAvailable = retryTarget ?? !prevAvailable
+    // Retry with the same value after a revert lands back on prevAvailable —
+    // otherwise there is nothing to do.
+    if (nextAvailable === prevAvailable && retryTarget === undefined) return
     availabilityRequestRef.current = true
-    setAvailabilitySaving(true)
+    if (savedTimeoutRef.current) {
+      clearTimeout(savedTimeoutRef.current)
+      savedTimeoutRef.current = null
+    }
+    // Optimistic flip: staff sees the new state in 0ms, sync happens in background.
+    onAvailabilityUpdated(item.id, nextAvailable)
+    setSyncStatus("syncing")
     setAvailabilityError(null)
+    setFailedTarget(null)
+    const revert = (message: string, target: boolean) => {
+      onAvailabilityUpdated(item.id, prevAvailable)
+      setFailedTarget(target)
+      setAvailabilityError(message)
+      setSyncStatus("failed")
+    }
     try {
       const pin = sessionStorage.getItem("kitchenPin")
       if (!pin) {
-        setAvailabilityError("Session expired. Please log in again.")
+        revert("Session expired. Please log in again.", nextAvailable)
         return
       }
       // Fix 2: preserve image via COALESCE — zero egress, no fetchMenuItemImageBase64 needed
@@ -1221,15 +1253,20 @@ function ItemCard({
         modifiers: item.modifiers ?? [],
       })
       if (!res.ok) {
-        setAvailabilityError(res.error ?? t("availabilityUpdateFailed"))
+        revert(res.error ?? t("availabilityUpdateFailed"), nextAvailable)
         return
       }
       if (res.warning) {
-        setAvailabilityError(res.warning)
+        revert(res.warning, nextAvailable)
         return
       }
-      onAvailabilityUpdated(item.id, nextAvailable)
       queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+      setSyncStatus("saved")
+      scheduleSavedClear()
+      // Storefront publish runs non-blocking AFTER the Saved tick is already
+      // scheduled: staff never waits on it. DB failure above reverts; publish
+      // failure keeps the (correct) DB value and relies on the global dirty
+      // banner for manual retry.
       // Fix: keep dirty on auto-publish failure so manual Publish can retry
       void publishMenuJsonForIds(pin, [item.id])
         .then((pub) => {
@@ -1244,10 +1281,9 @@ function ItemCard({
           logError(e, "auto-publish availability toggle")
         })
     } catch {
-      setAvailabilityError(t("availabilityUpdateFailed"))
+      revert(t("availabilityUpdateFailed"), nextAvailable)
     } finally {
       availabilityRequestRef.current = false
-      setAvailabilitySaving(false)
     }
   }
 
@@ -1291,27 +1327,27 @@ function ItemCard({
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
             <button
               type="button"
-              onClick={handleQuickAvailabilityToggle}
-              disabled={availabilitySaving}
+              onClick={() => void handleQuickAvailabilityToggle()}
+              disabled={isSyncing}
               aria-pressed={isManuallyAvailable}
               aria-label={t("toggleAvailability")}
               title={t("toggleAvailability")}
               className={
                 "availability-toggle flex h-12 min-w-[7.5rem] flex-1 items-center justify-between rounded-full border px-2 transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-70 sm:w-32 sm:flex-none " +
-                (availabilitySaving ? "availability-toggle--saving " : "") +
+                (isSyncing ? "availability-toggle--saving " : "") +
                 (isManuallyAvailable
                   ? "availability-toggle--on border-emerald-500/50 bg-emerald-500/15 text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.10)]"
                   : "availability-toggle--off border-red-500/50 bg-red-500/15 text-red-300 shadow-[0_0_24px_rgba(239,68,68,0.10)]")
               }
             >
               <span
-                key={`${item.id}-${isManuallyAvailable}-${availabilitySaving}`}
+                key={`${item.id}-${isManuallyAvailable}-${isSyncing}`}
                 className={
                   "availability-toggle__thumb grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 " +
                   (isManuallyAvailable ? "bg-emerald-500 text-bg" : "bg-red-500 text-white")
                 }
               >
-                {availabilitySaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}
+                {isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}
               </span>
               <span className="availability-toggle__label min-w-0 flex-1 text-center text-xs font-bold">
                 {isManuallyAvailable ? t("itemAvailable") : t("itemUnavailable")}
@@ -1328,7 +1364,35 @@ function ItemCard({
             </button>
           </div>
         </div>
-        {availabilityError && (
+        {syncStatus !== "idle" && (
+          <div className="mt-2 flex items-center gap-2" aria-live="polite">
+            {syncStatus === "syncing" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/30 bg-gold/10 px-2.5 py-1 text-[11px] font-bold text-gold">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t("availabilitySyncing")}
+              </span>
+            )}
+            {syncStatus === "saved" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                <Check className="h-3 w-3" />
+                {t("availabilitySynced")}
+              </span>
+            )}
+            {syncStatus === "failed" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-bold text-red-300">
+                {t("availabilityUpdateFailed")}
+                <button
+                  type="button"
+                  onClick={() => void handleQuickAvailabilityToggle(failedTarget ?? !isManuallyAvailable)}
+                  className="rounded-full bg-red-500 px-2.5 py-0.5 text-[11px] font-bold text-white transition-colors active:bg-red-600"
+                >
+                  {t("availabilityRetry")}
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+        {availabilityError && syncStatus !== "failed" && (
           <p className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-400">
             {availabilityError}
           </p>

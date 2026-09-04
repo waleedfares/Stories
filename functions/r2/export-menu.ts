@@ -2,7 +2,12 @@ import { formatMenuPayload, type CategoryRow, type MenuRow } from "../_shared/me
 import { buildShardedBundle } from "../_shared/menu-bundle"
 import { r2Put } from "../_shared/r2-bucket"
 
-const MENU_CACHE_CONTROL = "public, max-age=0, must-revalidate"
+// Edge-proof: `s-maxage=0` forces the Cloudflare edge in front of R2 to
+// revalidate on every request (plain `max-age=0` alone still allows a short
+// stale window at the edge, so an instant customer reload after publish could
+// see the previous menu-meta.json). Client also sends a per-load `?t=` cache
+// buster (see useSplitMenu) as defense-in-depth. Shards stay immutable below.
+const MENU_CACHE_CONTROL = "public, max-age=0, s-maxage=0, must-revalidate"
 const SHARD_CACHE_CONTROL = "public, max-age=31536000, immutable"
 // Fix 1: split columns — full/shard rebuild must NOT include image_base64 (R2 is canonical, see menu-bundle.ts).
 // image_base64 kept only for single-row dirty fetch fallback during migration (2-week threshold). After threshold, remove _WITH_BASE64 entirely.
