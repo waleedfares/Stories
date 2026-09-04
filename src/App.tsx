@@ -131,7 +131,7 @@ export default function App() {
       <LangContext.Provider value={{ lang, dir, toggle: toggleLang }}>
         <div dir={dir} className="flex min-h-screen flex-col items-center justify-center bg-bg px-6 text-center font-sans text-foreground">
           <img
-            src="/images/logo.png"
+            src="/images/logo-stories.png"
             alt="Stories"
             className="h-20 w-20 rounded-full border border-gold/40 object-cover"
           />

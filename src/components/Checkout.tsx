@@ -305,14 +305,10 @@ export default function Checkout() {
     return (
       <div dir={dir} className="flex min-h-screen flex-col items-center justify-center bg-bg px-6 text-center font-sans text-foreground">
         <img
-          src="/images/logo.png"
+          src="/images/logo-stories.png"
           alt="Stories"
-          className="h-20 w-20 rounded-full border border-gold/40 object-cover"
+          className="h-32 w-32 rounded-full border border-gold/40 object-cover shadow-lg"
         />
-        <h1 className="mt-4 font-serif text-lg font-bold uppercase tracking-[0.18em] text-gold">
-          {t("title", lang)}
-        </h1>
-        <p className="mt-1 text-xs uppercase tracking-[0.28em] text-muted">{t("subtitle", lang)}</p>
 
         <form onSubmit={(e) => { e.preventDefault(); unlock() }} className="mt-8 w-full max-w-xs">
           <input
@@ -543,16 +539,10 @@ export default function Checkout() {
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <img
-              src="/images/logo.png"
+              src="/images/logo-stories.png"
               alt="Stories"
               className="h-9 w-9 rounded-full border border-gold/40 object-cover"
             />
-            <div>
-              <h1 className="text-sm font-bold uppercase tracking-[0.2em] text-gold">
-                {t("title", lang)}
-              </h1>
-              <p className="text-[10px] uppercase tracking-[0.2em] text-muted">{t("subtitle", lang)}</p>
-            </div>
           </div>
           <div className="flex items-center gap-2">
             <button

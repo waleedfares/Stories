@@ -20,7 +20,7 @@ export default function Header({ tableNumber }: { tableNumber: string | null }) 
       </button>
 
       <img
-        src="/images/logo.png"
+        src="/images/logo-stories.png"
         alt="Stories"
         style={{ "--shell-delay": "0ms" } as CSSProperties}
         className="animate-shell-up h-28 w-28 rounded-full border border-gold/40 object-cover shadow-md"
