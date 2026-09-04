@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { resolveTableToken } from "../lib/supabase"
+import { isNetworkError } from "../lib/errors"
 import { useCart } from "../store/cart"
 
 /**
@@ -69,6 +70,9 @@ export function useTableSession() {
   const [resolving, setResolving] = useState(false)
   // True when a token was present in the URL but failed to resolve.
   const [tokenInvalid, setTokenInvalid] = useState(false)
+  // True when the token failed to resolve because of a connectivity problem
+  // (vs. a genuinely invalid/expired link) so the UI can show the right copy.
+  const [tokenNetworkError, setTokenNetworkError] = useState(false)
   // True once the 2h session has lapsed while the app is still open. The
   // session data is kept in memory so an in-flight order submission can
   // finish, but ordering is disabled and a "tap your tag again" banner shows.
@@ -108,7 +112,11 @@ export function useTableSession() {
             setTokenInvalid(true)
           }
         })
-        .catch(() => setTokenInvalid(true))
+        .catch((e) => {
+          // The raw error is never surfaced — only its class (network vs invalid).
+          setTokenNetworkError(isNetworkError(e))
+          setTokenInvalid(true)
+        })
         .finally(() => setResolving(false))
       return
     }
@@ -159,6 +167,7 @@ export function useTableSession() {
     token: session?.token ?? null,
     resolving,
     tokenInvalid,
+    tokenNetworkError,
     expired,
   }
 }

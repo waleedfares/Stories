@@ -84,7 +84,10 @@ export const onRequestPost: PagesFunction = async (context) => {
       if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
     }
     if (missing.length > 0) {
-      return json({ error: `Missing env vars: ${missing.join(", ")}` }, 500)
+      // Env var names / deployment topology are internal — log server-side,
+      // return a clean payload to the client.
+      console.error("[upload] service misconfigured, missing:", missing.join(", "))
+      return json({ error: "Service temporarily unavailable. Please try again later." }, 500)
     }
 
     const formData = await context.request.formData()
@@ -93,15 +96,15 @@ export const onRequestPost: PagesFunction = async (context) => {
     const file = formData.get("file")
 
     if (!pin || typeof pin !== "string") {
-      return json({ error: "pin is required" }, 400)
+      return json({ error: "Missing or invalid PIN" }, 400)
     }
 
     if (!path || typeof path !== "string") {
-      return json({ error: "path is required" }, 400)
+      return json({ error: "Missing or invalid upload path" }, 400)
     }
 
     if (!file || !(file instanceof File)) {
-      return json({ error: "file is required or not a File" }, 400)
+      return json({ error: "Missing or invalid file" }, 400)
     }
 
     const objectKey = path.replace(/^\/+/, "")
@@ -140,12 +143,16 @@ export const onRequestPost: PagesFunction = async (context) => {
     })
 
     if (!putRes.ok) {
-      return json({ error: `R2 upload failed`, status: putRes.status, detail: putRes.error?.slice(0, 500) }, 500)
+      // R2/S3 XML error bodies, bucket names and signatures are internal —
+      // only a clean message leaves the function.
+      console.error("[upload] R2 put failed:", putRes.status, putRes.error)
+      return json({ error: "Image storage error. Please try again later." }, 500)
     }
 
     const publicUrl = R2_PUBLIC_URL ? `${R2_PUBLIC_URL.replace(/\/+$/, "")}/${objectKey}` : undefined
     return json({ ok: true, publicUrl, path: objectKey })
   } catch (e) {
-    return json({ error: e instanceof Error ? e.message : "Unknown error" }, 500)
+    console.error("[upload] unexpected error:", e)
+    return json({ error: "Something went wrong while uploading. Please try again." }, 500)
   }
 }

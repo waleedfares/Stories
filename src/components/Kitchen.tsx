@@ -148,8 +148,10 @@ export default function Kitchen() {
       setOrders((data ?? []) as KitchenOrder[])
       setHasMore((data ?? []).length >= limit && limit < 100)
       setError(null)
-    } catch (e: any) {
-      setError(e?.message ?? "Network error")
+    } catch (e) {
+      // Raw Postgres/network details never reach staff — actionable copy only.
+      console.error("[kitchen] load failed", e)
+      setError(t("loadFailedGeneric"))
     } finally {
       setLoading(false)
     }

@@ -309,7 +309,7 @@ async function verifyPin(){
     const data = await res.json();
     if(res.ok && data===true){ pinStatus.textContent="PIN OK"; pinStatus.className="pill-brutal ok"; sessionStorage.setItem("kitchenPin", pin); log("PIN verified"); }
     else { pinStatus.textContent="INVALID PIN"; pinStatus.className="pill-brutal warn"; log("PIN invalid: "+JSON.stringify(data)); }
-  }catch(e){ pinStatus.textContent="VERIFY FAILED"; pinStatus.className="pill-brutal warn"; log("Verify error: "+e.message); }
+  }catch(e){ pinStatus.textContent="VERIFY FAILED"; pinStatus.className="pill-brutal warn"; log("Verify error (network?)"); console.error(e); }
 }
 async function fetchCategories(){
   const {url, anon} = getCfg();
@@ -326,7 +326,8 @@ async function fetchCategories(){
     renderTabs();
   }catch(e){
     catStatus.textContent="FAILED";
-    log("Categories error: "+e.message);
+    log("Categories error (network?)");
+    console.error(e);
   }
 }
 function renderTabs(){
@@ -365,8 +366,8 @@ async function selectCategory(catId){
     log(`Category ${catId}: ${rows.length} items`);
     renderItems(catId);
   }catch(e){
-    itemsStatus.textContent="FETCH FAILED: "+e.message;
-    log("Items fetch error: "+e.message);
+    itemsStatus.textContent="FETCH FAILED (see console)";
+    console.error("Items fetch error:", e);
   }
 }
 function renderItems(catId){
@@ -525,7 +526,7 @@ async function saveAll(startFrom = resumeIndex){
     try{
       upRes = await fetch(`${cfg.pages}/r2/upload`, {method:"POST", body: form});
       upData = await upRes.json().catch(()=>null);
-    }catch(e){ upRes={ok:false,status:0}; upData={error:e.message}; }
+    }catch(e){ upRes={ok:false,status:0}; upData={error:"network"}; console.error("upload error:", e); }
     if(!upRes.ok || !upData?.ok){
       const is429 = upRes.status===429 || (upData?.error||"").includes("Too many");
       if(is429){
@@ -566,9 +567,10 @@ async function saveAll(startFrom = resumeIndex){
         body: JSON.stringify(rpcBody)
       });
       rpcText = await rpcRes.text();
-    }catch(e){ rpcRes={ok:false}; rpcText=e.message; }
+    }catch(e){ rpcRes={ok:false}; rpcText=""; console.error("rpc error:", e); }
     if(!rpcRes.ok){
-      log(`RPC failed ${id}: ${rpcText.slice(0,300)}`);
+      log(`RPC failed ${id}: HTTP ${rpcRes.status}`);
+      console.warn(`RPC ${id} raw response:`, rpcText.slice(0,300));
       try{ await fetch(`${cfg.pages}/r2/delete`,{method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({pin: cfg.pin, path: publicPath})}); }catch{}
       failed.push({id, error: rpcText.slice(0,300)});
       if(cardStatus) cardStatus.textContent = "RPC FAILED";
@@ -607,7 +609,7 @@ async function saveAll(startFrom = resumeIndex){
               const delRes = await fetch(`${getCfg().pages}/r2/delete`,{method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({pin: getCfg().pin, path: oldPath})});
               if(delRes.ok) log(`Deleted old ${id}: ${oldPath}`);
               else log(`Delete failed ${id} ${oldPath}`);
-            }catch(e){ log(`Delete error ${id}: ${e.message}`); }
+            }catch(e){ log(`Delete error ${id} (network?)`); console.error(e); }
             await new Promise(r=>setTimeout(r, 80));
           }
         }
@@ -615,7 +617,7 @@ async function saveAll(startFrom = resumeIndex){
         updateStagedUI();
         if(failed.length===0 && activeCatId){ categoryItems.delete(activeCatId); await selectCategory(activeCatId); }
       }
-    }catch(e){ publishBox.className="notice err"; publishBox.textContent = "PUBLISH ERROR: "+e.message; log("Publish exception: "+e.message); }
+    }catch(e){ publishBox.className="notice err"; publishBox.textContent = "PUBLISH ERROR — check the connection and try again."; console.error("Publish exception:", e); log("Publish exception (see console)"); }
   }
   isSaving = false;
   if(staged.size===0){ resumeIndex=0; succeededIdsAccum=[]; pendingDeletes=[]; }

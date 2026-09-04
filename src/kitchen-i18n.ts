@@ -125,4 +125,17 @@ export const kitchenStrings = {
   published: { en: "Published", ar: "تم النشر" },
   publishing: { en: "Publishing…", ar: "جارٍ النشر…" },
   unpublishedChanges: { en: "Unpublished changes — tap Publish to update customers", ar: "تغييرات غير منشورة — اضغط نشر لتحديث العملاء" },
+  actionFailed: { en: "Something went wrong. Please try again.", ar: "حدث خطأ ما. حاول مرة أخرى." },
+  networkError: {
+    en: "Network problem — check the Wi-Fi/connection and try again.",
+    ar: "مشكلة في الشبكة — تحقق من الاتصال وحاول مرة أخرى.",
+  },
+  publishFailed: {
+    en: "Publish failed — please check the connection and try again.",
+    ar: "فشل النشر — يرجى التحقق من الاتصال والمحاولة مرة أخرى.",
+  },
+  loadFailedGeneric: {
+    en: "Failed to load. Please check the connection and try again.",
+    ar: "فشل التحميل. يرجى التحقق من الاتصال والمحاولة مرة أخرى.",
+  },
 } as const

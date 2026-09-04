@@ -186,7 +186,8 @@ export function useCategoryImages(
       } catch (e) {
         if (cancelled) return
         logError(e, "category-images failed")
-        setError(e instanceof Error ? e.message : String(e))
+        // Mask the raw fetch/HTTP error — only a generic image-load message is exposed.
+        setError("Some images could not be loaded. Please check your connection and try again.")
         setIsLoading(false)
       }
     }

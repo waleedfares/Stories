@@ -219,7 +219,9 @@ export function useSplitMenu(
         } catch (fallbackErr) {
           if (cancelled) return
           logError(fallbackErr, "split meta fallback failed")
-          setError((fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)) || strings.loadError.ar)
+          // Raw fallback error (HTTP status, fetch details) is masked — the
+          // storefront shows a situational, localized message instead.
+          setError(opts?.lang ? strings.loadErrorConnection[opts.lang] : strings.loadErrorConnection.ar)
           setIsTextLoading(false)
           return
         }

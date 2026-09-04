@@ -147,7 +147,8 @@ export default function Checkout() {
           })
         }
       } catch (e) {
-        setLocalError(e instanceof Error ? e.message : String(e))
+        console.error("[checkout] load failed", e)
+        setLocalError(t("loadFailedGeneric", lang))
       }
     }
   }, [expandedOrderId, orderDetails])
@@ -157,7 +158,9 @@ export default function Checkout() {
   const orders = ordersDeduped
   const loading = view === "dashboard" ? tablesQuery.isLoading && !tablesQuery.data : view === "detail" ? ordersInfiniteQuery.isLoading && !ordersInfiniteQuery.data : false
   const queryError = view === "dashboard" ? tablesQuery.error : view === "detail" ? ordersInfiniteQuery.error : null
-  const error = localError ?? (queryError ? (queryError as Error).message : null)
+  // Raw react-query/Postgres error messages are never rendered — staff gets a
+  // single actionable message (with a manual refresh) instead.
+  const error = localError ?? (queryError ? t("loadFailedGeneric", lang) : null)
 
   // Paid ids derived from orders query (local optimistic)
   const [paidOrderIds, setPaidOrderIds] = useState<Set<string>>(new Set())
@@ -294,10 +297,10 @@ export default function Checkout() {
         invalidateDetail()
         invalidateDashboard()
       } else {
-        setLocalError(res.error ?? "Failed to mark paid")
+        setLocalError(res.error ?? t("actionFailed", lang))
       }
     } catch {
-      setLocalError("Network error")
+      setLocalError(t("networkError", lang))
     }
   }
 

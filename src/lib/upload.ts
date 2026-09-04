@@ -1,4 +1,5 @@
 import { buildPublicImageUrl, GENERIC_ERROR } from "./supabase"
+import { sanitizeTransportMessage } from "./errors"
 
 const R2_UPLOAD_URL = "/r2/upload"
 const R2_DELETE_URL = "/r2/delete"
@@ -51,19 +52,23 @@ export async function uploadMenuItemImage(
         })
       }
     } catch (netErr) {
-      return { ok: false, error: `Upload network error: ${netErr instanceof Error ? netErr.message : String(netErr)}` }
+      // Mask raw network details (TypeError messages, DNS/proxy internals) —
+      // staff only needs to know the upload didn't go through.
+      return { ok: false, error: "Upload failed — no connection. Check the network and try again." }
     }
 
     const uploadData = await uploadRes.json().catch(() => null)
     if (!uploadRes.ok || !uploadData?.ok) {
-      const errMsg = uploadData?.error || `Upload failed: HTTP ${uploadRes.status}`
+      if (import.meta.env.DEV) console.error("[upload] failed", uploadRes.status, uploadData?.error)
+      const errMsg = sanitizeTransportMessage(uploadData?.error, `Upload failed. Please try again. (HTTP ${uploadRes.status})`)
       return { ok: false, error: errMsg }
     }
 
     const publicUrl = buildPublicImageUrl(path)
     return { ok: true, url: publicUrl, path, oldPath: oldPath ?? undefined }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    console.error("[upload] unexpected error", e)
+    return { ok: false, error: GENERIC_ERROR }
   }
 }
 
@@ -85,10 +90,14 @@ export async function deleteStorageObject(path: string): Promise<{ ok: boolean; 
       })
     }
     const data = await res.json().catch(() => null)
-    if (!res.ok) return { ok: false, error: data?.error ?? `Delete failed: HTTP ${res.status}` }
+    if (!res.ok) {
+      if (import.meta.env.DEV) console.error("[delete] failed", res.status, data?.error)
+      return { ok: false, error: sanitizeTransportMessage(data?.error, `Delete failed. Please try again. (HTTP ${res.status})`) }
+    }
     return { ok: true }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    console.error("[delete] unexpected error", e)
+    return { ok: false, error: "Delete failed — no connection. Check the network and try again." }
   }
 }
 

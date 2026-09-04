@@ -12,6 +12,56 @@ export const strings = {
     en: "Something went wrong while loading the menu.",
     ar: "حدث خطأ أثناء تحميل القائمة.",
   },
+  loadErrorConnection: {
+    en: "We couldn't load the menu. Please check your connection and try again.",
+    ar: "لم نتمكن من تحميل القائمة. يرجى التحقق من اتصالك والمحاولة مرة أخرى.",
+  },
+  tableConnectionError: {
+    en: "We couldn't verify your table. Please check your connection and try again, or re-scan the QR code on your table.",
+    ar: "لم نتمكن من التحقق من طاولتك. يرجى التحقق من اتصالك والمحاولة مرة أخرى، أو إعادة مسح رمز QR على طاولتك.",
+  },
+  orderFailed: {
+    en: "We couldn't place your order. Please check your connection and try again.",
+    ar: "لم نتمكن من إرسال طلبك. يرجى التحقق من اتصالك والمحاولة مرة أخرى.",
+  },
+  orderNetwork: {
+    en: "Network error. Your order was not sent — please check your connection and try again.",
+    ar: "خطأ في الشبكة. لم يتم إرسال طلبك — يرجى التحقق من اتصالك والمحاولة مرة أخرى.",
+  },
+  orderErrors: {
+    invalidTableToken: {
+      en: "Your table session is invalid. Please re-scan the QR code on your table to order.",
+      ar: "جلسة طاولتك غير صالحة. يرجى إعادة مسح رمز QR على طاولتك للطلب.",
+    },
+    nameRequired: {
+      en: "Please enter your name before placing the order.",
+      ar: "يرجى إدخال اسمك قبل تأكيد الطلب.",
+    },
+    emptyOrder: {
+      en: "Your cart is empty. Please add items before placing the order.",
+      ar: "سلتك فارغة. يرجى إضافة عناصر قبل تأكيد الطلب.",
+    },
+    tooManyItems: {
+      en: "Your order has too many items (maximum 50). Please remove some items and try again.",
+      ar: "طلبك يحتوي على عناصر كثيرة (الحد الأقصى 50). يرجى إزالة بعض العناصر والمحاولة مرة أخرى.",
+    },
+    badQuantity: {
+      en: "Item quantity must be between 1 and 99. Please adjust your cart.",
+      ar: "يجب أن تكون كمية العنصر بين 1 و99. يرجى تعديل سلتك.",
+    },
+    itemNotFound: {
+      en: "An item in your order is no longer on the menu. Please review your cart and try again.",
+      ar: "أحد عناصر طلبك لم تعد موجودة في القائمة. يرجى مراجعة سلتك والمحاولة مرة أخرى.",
+    },
+    itemUnavailable: {
+      en: "Sorry, an item in your order is no longer available. Please review your cart.",
+      ar: "عذرًا، أحد عناصر طلبك لم يعد متوفرًا. يرجى مراجعة سلتك.",
+    },
+    itemNotServed: {
+      en: "An item in your order isn't served at this time. Please review your cart.",
+      ar: "أحد عناصر طلبك لا يُقدَّم في هذا الوقت. يرجى مراجعة سلتك.",
+    },
+  },
   invalidLink: { en: "Invalid table link", ar: "رابط الطاولة غير صالح" },
   invalidLinkHint: {
     en: "This link isn't linked to a table. Please scan the QR code placed on your table.",
@@ -79,5 +129,7 @@ export const strings = {
 } as const
 
 export function t(key: keyof typeof strings, lang: Lang): string {
-  return strings[key][lang]
+  // `orderErrors` is a nested map consumed via orderErrorCopy(); the top-level
+  // t() helper only ever receives flat {en, ar} entries.
+  return (strings[key] as { en: string; ar: string })[lang]
 }

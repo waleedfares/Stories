@@ -30,6 +30,15 @@ export const checkoutStrings = {
   markPaid: { en: "Mark paid", ar: "تم الدفع" },
   paid: { en: "Paid", ar: "مدفوع" },
   connectionLost: { en: "Connection lost — reconnecting...", ar: "فُقد الاتصال — جارٍ إعادة الاتصال..." },
+  actionFailed: { en: "Something went wrong. Please try again.", ar: "حدث خطأ ما. حاول مرة أخرى." },
+  networkError: {
+    en: "Network problem — check the Wi-Fi/connection and try again.",
+    ar: "مشكلة في الشبكة — تحقق من الاتصال وحاول مرة أخرى.",
+  },
+  loadFailedGeneric: {
+    en: "Failed to load. Please check the connection and try again.",
+    ar: "فشل التحميل. يرجى التحقق من الاتصال والمحاولة مرة أخرى.",
+  },
 } as const
 
 export function t(key: keyof typeof checkoutStrings, lang: "en" | "ar"): string {

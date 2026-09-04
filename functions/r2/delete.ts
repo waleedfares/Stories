@@ -20,7 +20,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     const { pin, path: key } = (await context.request.json()) as { pin: string; path: string }
 
     if (!pin || typeof pin !== "string" || !key || typeof key !== "string") {
-      return new Response(JSON.stringify({ error: "pin and path are required" }), {
+      return new Response(JSON.stringify({ error: "Missing or invalid PIN/path" }), {
         status: 400,
         headers: { "Content-Type": "application/json" },
       })
@@ -51,7 +51,8 @@ export const onRequestPost: PagesFunction = async (context) => {
       if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
     }
     if (missing.length > 0) {
-      return new Response(JSON.stringify({ error: `Missing env vars: ${missing.join(", ")}` }), {
+      console.error("[delete] service misconfigured, missing:", missing.join(", "))
+      return new Response(JSON.stringify({ error: "Service temporarily unavailable. Please try again later." }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
       })
@@ -81,7 +82,8 @@ export const onRequestPost: PagesFunction = async (context) => {
     const delRes = await r2Delete(env, objectKey)
 
     if (!delRes.ok && delRes.status !== 204) {
-      return new Response(JSON.stringify({ error: `Delete failed: ${delRes.status} ${delRes.error ?? ""}` }), {
+      console.error("[delete] R2 delete failed:", delRes.status, delRes.error)
+      return new Response(JSON.stringify({ error: "Image storage error. Please try again later." }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
       })
@@ -92,7 +94,8 @@ export const onRequestPost: PagesFunction = async (context) => {
       headers: { "Content-Type": "application/json" },
     })
   } catch (e) {
-    return new Response(JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }), {
+    console.error("[delete] unexpected error:", e)
+    return new Response(JSON.stringify({ error: "Something went wrong while deleting. Please try again." }), {
       status: 500,
       headers: { "Content-Type": "application/json" },
     })

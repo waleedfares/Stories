@@ -54,7 +54,8 @@ Deno.serve(async (req: Request) => {
     .from("menu-images")
     .remove([objectPath]);
   if (rmError) {
-    return json({ error: rmError.message }, 500);
+    console.error("[delete-storage-object] remove failed:", rmError.message);
+    return json({ error: "Image storage error. Please try again later." }, 500);
   }
 
   return json({ ok: true });

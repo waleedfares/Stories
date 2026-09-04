@@ -33,7 +33,7 @@ export default function App() {
   // NFC / QR table session: ordering unlocks only for customers who tapped
   // their table's NFC card (or QR) and persists for 2h. Everyone else browses
   // the menu in view-only mode.
-  const { canOrder, tableNumber, token, resolving, tokenInvalid, expired } = useTableSession()
+  const { canOrder, tableNumber, token, resolving, tokenInvalid, tokenNetworkError, expired } = useTableSession()
 
   // Sharded-payload: instant text paint (menu-meta.json ~18KB) then per-category shard images (~130KB each, 400w WebP)
   // Phase 1 sets categories/menu text immediately (isTextLoading false), Phase 2 hydrates active category images via useCategoryImages
@@ -93,9 +93,10 @@ export default function App() {
 
   useEffect(() => {
     if (menuError) {
-      setError(menuError || strings.loadError.ar)
+      // menuError is already a sanitized, user-facing message from useSplitMenu.
+      setError(menuError || strings.loadError[lang])
     }
-  }, [menuError])
+  }, [menuError, lang])
 
   // Apply language direction to the document.
   useEffect(() => {
@@ -138,7 +139,9 @@ export default function App() {
           <h1 className="mt-4 font-serif text-lg font-bold uppercase tracking-[0.18em] text-gold">
             Stories
           </h1>
-          <p className="mt-6 text-sm font-semibold text-foreground">{strings.invalidLink[lang]}</p>
+          <p className="mt-6 text-sm font-semibold text-foreground">
+            {tokenNetworkError ? strings.tableConnectionError[lang] : strings.invalidLink[lang]}
+          </p>
           <p className="mt-2 max-w-xs text-sm leading-relaxed text-muted">
             {strings.invalidLinkHint[lang]}
           </p>

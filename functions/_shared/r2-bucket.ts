@@ -62,16 +62,23 @@ export async function r2Put(
       })
       return { ok: true, status: 200 }
     } catch (e) {
-      return { ok: false, status: 500, error: e instanceof Error ? e.message : String(e) }
+      console.error("[r2] put failed:", e)
+      // Detail stays in worker logs — callers must never forward this to a client.
+      return { ok: false, status: 500, error: "R2 put failed" }
     }
   }
   const config = getR2Config(env)
-  if (!config) return { ok: false, status: 500, error: "Missing R2 config and no binding found (set MENU_BUCKET binding in Pages → Settings → Functions → R2 bucket bindings)" }
+  if (!config) {
+    console.error("[r2] put failed: no R2 binding and no S3 config (set MENU_BUCKET binding or R2_* env vars)")
+    return { ok: false, status: 500, error: "R2 put failed: storage not configured" }
+  }
   const buf = body instanceof Uint8Array ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer : body
   const res = await signedR2Request(config, { method: "PUT", key, body: buf, contentType: opts.contentType, cacheControl: opts.cacheControl })
   if (!res.ok) {
     const text = await res.text().catch(() => "")
-    return { ok: false, status: res.status, error: text.slice(0, 500) }
+    // S3/R2 XML error bodies may include bucket names and signatures — log only.
+    console.error(`[r2] signed put failed (${res.status}):`, text.slice(0, 500))
+    return { ok: false, status: res.status, error: `R2 put failed (HTTP ${res.status})` }
   }
   return { ok: true, status: res.status }
 }
@@ -111,15 +118,20 @@ export async function r2Delete(
       await bucket.delete(key)
       return { ok: true, status: 204 }
     } catch (e) {
-      return { ok: false, status: 500, error: e instanceof Error ? e.message : String(e) }
+      console.error("[r2] delete failed:", e)
+      return { ok: false, status: 500, error: "R2 delete failed" }
     }
   }
   const config = getR2Config(env)
-  if (!config) return { ok: false, status: 500, error: "Missing R2 config and no binding found" }
+  if (!config) {
+    console.error("[r2] delete failed: no R2 binding and no S3 config (set MENU_BUCKET binding or R2_* env vars)")
+    return { ok: false, status: 500, error: "R2 delete failed: storage not configured" }
+  }
   const res = await signedR2Request(config, { method: "DELETE", key })
   if (!res.ok && res.status !== 204) {
     const text = await res.text().catch(() => "")
-    return { ok: false, status: res.status, error: text.slice(0, 500) }
+    console.error(`[r2] signed delete failed (${res.status}):`, text.slice(0, 500))
+    return { ok: false, status: res.status, error: `R2 delete failed (HTTP ${res.status})` }
   }
   return { ok: true, status: res.status }
 }

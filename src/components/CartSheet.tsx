@@ -4,6 +4,7 @@ import { useLang } from "../lang-context"
 import { strings } from "../i18n"
 import { useCart } from "../store/cart"
 import { buildOrderPayload, submitOrder } from "../lib/supabase"
+import { classifyOrderError, isNetworkError, orderErrorCopy } from "../lib/errors"
 
 export default function CartSheet({
   tableNumber,
@@ -55,10 +56,20 @@ export default function CartSheet({
         setPlaced(true)
         clear()
       } else {
-        setServerError(res.error ?? "Something went wrong")
+        // res.error is already sanitized upstream (business errors only);
+        // render localized, situational copy instead of any raw text.
+        setServerError(orderErrorCopy(res.error, lang))
       }
-    } catch {
-      setServerError("Network error. Your order was not sent — please try again.")
+    } catch (e) {
+      // Client-side guards (e.g. "Maximum 50 items per order") are business
+      // errors; anything else is treated as a connectivity failure.
+      const code = classifyOrderError(e instanceof Error ? e.message : String(e))
+      if (code) {
+        setServerError(strings.orderErrors[code][lang])
+      } else {
+        if (!isNetworkError(e)) console.error("[cart] submit failed", e)
+        setServerError(strings.orderNetwork[lang])
+      }
     } finally {
       submittingRef.current = false
       setSubmitting(false)

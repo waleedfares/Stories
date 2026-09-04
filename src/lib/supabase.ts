@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import type { CartLine, Category, Lang, MenuItem, ModifierGroup, NotServedWindow } from "../types"
 import { logError } from "./logger"
+import { sanitizeOrderError, sanitizeStaffError } from "./errors"
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -526,7 +527,8 @@ export async function publishMenuJsonForIds(pin: string, ids: string[]): Promise
         })
       }
     } catch (netErr) {
-      const error = `Publish network error: ${netErr instanceof Error ? netErr.message : String(netErr)}`
+      logError(netErr, "publishMenuJsonForIds network")
+      const error = "Publish failed — no connection. Check the network and try again."
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
@@ -534,7 +536,8 @@ export async function publishMenuJsonForIds(pin: string, ids: string[]): Promise
     const data = await response.json().catch(() => null)
     if (import.meta.env.DEV) console.log(`[publish] response ${response.status} ok=${data?.ok} error=${data?.error ?? "none"}`)
     if (!response.ok || !data?.ok) {
-      const error = data?.error ?? `Menu publish failed: HTTP ${response.status}`
+      if (import.meta.env.DEV) logError(data?.error ?? `HTTP ${response.status}`, "publishMenuJsonForIds")
+      const error = "Publish failed — please try again."
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
@@ -567,7 +570,8 @@ export async function publishMenuJsonForIds(pin: string, ids: string[]): Promise
     } else clearMenuDirty()
     return { ok: true }
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e)
+    logError(e, "publishMenuJsonForIds")
+    const error = "Publish failed — please try again."
     dispatchMenuPublishWarning(error)
     return { ok: false, error }
   }
@@ -598,7 +602,8 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
         })
       }
     } catch (netErr) {
-      const error = `Publish network error: ${netErr instanceof Error ? netErr.message : String(netErr)}`
+      logError(netErr, "publishMenuJson network")
+      const error = "Publish failed — no connection. Check the network and try again."
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
@@ -606,7 +611,8 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
     const data = await response.json().catch(() => null)
     if (import.meta.env.DEV) console.log(`[publish] response ${response.status} ok=${data?.ok} error=${data?.error ?? "none"} categories=${data?.categories} items=${data?.items}`)
     if (!response.ok || !data?.ok) {
-      const error = data?.error ?? `Menu publish failed: HTTP ${response.status}`
+      if (import.meta.env.DEV) logError(data?.error ?? `HTTP ${response.status}`, "publishMenuJson")
+      const error = "Publish failed — please try again."
       dispatchMenuPublishWarning(error)
       return { ok: false, error }
     }
@@ -643,7 +649,8 @@ export async function publishMenuJson(pin: string): Promise<{ ok: boolean; error
     }
     return { ok: true }
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e)
+    logError(e, "publishMenuJson")
+    const error = "Publish failed — please try again."
     dispatchMenuPublishWarning(error)
     return { ok: false, error }
   }
@@ -829,7 +836,10 @@ async function callUpdateMenuItemRpc(
     p_modifiers: updates.modifiers,
     p_clear_image: updates.clearImage ?? false,
   })
-  if (error) return { ok: false, error: error.message }
+  if (error) {
+    logError(error, "update_menu_item_secure")
+    return { ok: false, error: sanitizeStaffError(error.message, GENERIC_ERROR) }
+  }
   return { ok: true }
 }
 
@@ -873,7 +883,10 @@ export async function deleteMenuItem(
     p_pin: pin,
     p_id: id,
   })
-  if (error) return { ok: false, error: error.message }
+  if (error) {
+    logError(error, "delete_menu_item_secure")
+    return { ok: false, error: sanitizeStaffError(error.message, GENERIC_ERROR) }
+  }
   return mutationSuccess(pin, id)
 }
 
@@ -915,7 +928,10 @@ export async function insertMenuItem(
     p_is_available: item.is_available ?? true,
     p_modifiers: item.modifiers ?? [],
   })
-  if (error) return { ok: false, error: error.message }
+  if (error) {
+    logError(error, "insert_menu_item_secure")
+    return { ok: false, error: sanitizeStaffError(error.message, GENERIC_ERROR) }
+  }
   return mutationSuccess(pin, item.id)
 }
 
@@ -939,7 +955,10 @@ export async function insertCategory(
     p_label_en: category.label_en,
     p_label_ar: category.label_ar,
   })
-  if (error) return { ok: false, error: error.message }
+  if (error) {
+    logError(error, "insert_category_secure")
+    return { ok: false, error: sanitizeStaffError(error.message, GENERIC_ERROR) }
+  }
   markMenuDirtyFull()
   return { ok: true }
 }
@@ -956,7 +975,10 @@ export async function deleteCategory(
     p_pin: pin,
     p_id: id,
   })
-  if (error) return { ok: false, error: error.message }
+  if (error) {
+    logError(error, "delete_category_secure")
+    return { ok: false, error: sanitizeStaffError(error.message, GENERIC_ERROR) }
+  }
   markMenuDirtyFull()
   return { ok: true }
 }
@@ -1046,7 +1068,11 @@ export async function submitOrder(
   })
   if (import.meta.env.DEV) logEgress("rpc:submit_order_secure", data ?? { ok: !error }, `items=${payload.items.length}`)
   if (error) {
-    return { ok: false, error: error.message }
+    logError(error, "submit_order_secure")
+    // Only allow-listed business errors (e.g. "Invalid table token", "Maximum
+    // 50 items per order") pass through; Postgres/RLS/network details are
+    // masked so they can never reach the customer UI.
+    return { ok: false, error: sanitizeOrderError(error.message) }
   }
   return { ok: true }
 }
@@ -1180,7 +1206,10 @@ export async function fetchTablesSummary(): Promise<TableSummary[]> {
     .order("created_at", { ascending: false })
     .limit(200)
 
-  if (error) throw new Error(error.message)
+  if (error) {
+    logError(error, "fetch_tables_summary_fallback")
+    throw new Error(GENERIC_ERROR)
+  }
 
   const summary = new Map<string, TableSummary>()
   for (const row of (data ?? []) as { table_number: string; total: number; created_at: string }[]) {
@@ -1257,7 +1286,10 @@ export async function fetchTableOrdersPage(
   }
 
   const { data, error } = await query
-  if (error) throw new Error(error.message)
+  if (error) {
+    logError(error, "fetch_table_orders_page")
+    throw new Error(GENERIC_ERROR)
+  }
   return data ?? []
 }
 
@@ -1277,7 +1309,10 @@ export async function fetchOrderDetail(orderId: string): Promise<any | null> {
     .eq("id", orderId)
     .single()
 
-  if (error) throw new Error(error.message)
+  if (error) {
+    logError(error, "fetch_order_detail")
+    throw new Error(GENERIC_ERROR)
+  }
   return data ?? null
 }
 
@@ -1297,7 +1332,10 @@ export async function fetchTableOrders(tableNumber: string): Promise<any[]> {
     .order("id", { ascending: false })
     .limit(30)
 
-  if (error) throw new Error(error.message)
+  if (error) {
+    logError(error, "fetch_table_orders")
+    throw new Error(GENERIC_ERROR)
+  }
   return data ?? []
 }
 
@@ -1334,7 +1372,10 @@ export async function fetchKitchenOrders(limit = 30): Promise<any[]> {
     .limit(Math.min(Math.max(limit, 1), 100))
 
   if (import.meta.env.DEV && !error) logEgress("rest:orders kitchen fallback", data, `rows=${data?.length ?? 0}`)
-  if (error) throw new Error(error.message)
+  if (error) {
+    logError(error, "fetch_kitchen_orders")
+    throw new Error(GENERIC_ERROR)
+  }
   return data ?? []
 }
 
@@ -1347,6 +1388,9 @@ export async function markOrderPaid(
     p_pin: pin,
     p_order_id: orderId,
   })
-  if (error) return { ok: false, error: error.message }
+  if (error) {
+    logError(error, "mark_order_paid")
+    return { ok: false, error: sanitizeStaffError(error.message, GENERIC_ERROR) }
+  }
   return { ok: true }
 }

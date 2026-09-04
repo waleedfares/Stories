@@ -86,7 +86,10 @@ export const onRequestPost: PagesFunction = async (context) => {
       if (!R2_ACCESS_KEY_ID) missing.push("R2_ACCESS_KEY_ID")
       if (!R2_SECRET_ACCESS_KEY) missing.push("R2_SECRET_ACCESS_KEY")
     }
-    if (missing.length > 0) return json({ error: `Missing env vars: ${missing.join(", ")}` }, 500)
+    if (missing.length > 0) {
+      console.error("[export-menu] service misconfigured, missing:", missing.join(", "))
+      return json({ error: "Service temporarily unavailable. Please try again later." }, 500)
+    }
 
     const verifyKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY
     const verifyRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/verify_kitchen_pin`, {
@@ -239,7 +242,6 @@ export const onRequestPost: PagesFunction = async (context) => {
     // Must not fail menu.json on split errors
     // Fix 1: incremental no longer re-fetches full table (was ~2.5 MB). Build MenuRow[] from merged payload + dirty rows (free, R2 for images).
     // Full path still reuses already-fetched LIGHT rows (no base64).
-    let splitError: string | null = null
     try {
       let sCats: CategoryRow[]
       let sRows: MenuRow[]
@@ -321,7 +323,8 @@ export const onRequestPost: PagesFunction = async (context) => {
             console.log(`[shard] successfully uploaded ${filename} (${bytes.length} bytes)`)
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
-            throw new Error(`Failed to upload binary shard for category '${catId}': ${msg}`)
+            console.error("[export-menu] shard upload failed:", msg)
+            throw new Error("shard upload failed")
           }
         }),
       )
@@ -335,14 +338,16 @@ export const onRequestPost: PagesFunction = async (context) => {
         cacheControl: MENU_CACHE_CONTROL,
       })
       if (!metaUpload.ok) {
-        throw new Error(`Failed to upload menu-meta.json manifest: ${metaUpload.error || `HTTP ${metaUpload.status}`}`)
+        console.error("[export-menu] meta upload failed:", metaUpload.status, metaUpload.error)
+        throw new Error("meta upload failed")
       }
 
       console.log(`Sync complete: ${payload.menu.length} items, ${Object.keys(finalShards).length} shards uploaded`)
     } catch (e) {
-      splitError = e instanceof Error ? e.message : String(e)
-      console.error("Sync step failed:", splitError)
-      return json({ error: `Image/Shard publish failed: ${splitError}`, splitError }, 500)
+      // Full diagnostics stay in the worker logs; the client only gets a clean,
+      // actionable message (no bucket names, S3/R2 XML, or Supabase bodies).
+      console.error("Publish step failed:", e instanceof Error ? e.message : String(e))
+      return json({ error: "Publish failed while storing the menu. Please try again." }, 500)
     }
 
     return json({
@@ -351,6 +356,7 @@ export const onRequestPost: PagesFunction = async (context) => {
       items: payload.menu.length,
     })
   } catch (e) {
-    return json({ error: e instanceof Error ? e.message : "Unknown error" }, 500)
+    console.error("[export-menu] unexpected error:", e instanceof Error ? e.message : String(e))
+    return json({ error: "Publish failed. Please try again." }, 500)
   }
 }

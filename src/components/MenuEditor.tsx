@@ -88,10 +88,10 @@ function CategoryAddModal({
           onClose()
         }, 600)
       } else {
-        setError(res.error ?? "Failed")
+        setError(res.error ?? t("actionFailed"))
       }
     } catch {
-      setError("Network error")
+      setError(t("networkError"))
     } finally {
       setSaving(false)
     }
@@ -579,7 +579,7 @@ function ItemEditModal({
       if (stagedImage) {
         const result = await uploadMenuItemImage(stagedImage.blob, stagedImage.path, item.image)
         if (!result.ok) {
-          setSaveError(result.error ?? "Upload failed")
+          setSaveError(result.error ?? "Upload failed. Please try again.")
           return
         }
         uploadedPath = result.path
@@ -693,12 +693,13 @@ function ItemEditModal({
           onClose()
         }, 800)
       } else {
-        setSaveError(res.error ?? "Failed")
+        setSaveError(res.error ?? t("actionFailed"))
         // The freshly-uploaded blob is unreferenced — remove it.
         if (uploadedPath) await deleteStorageObject(uploadedPath)
       }
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Save failed")
+      console.error("[menu-editor] save failed", err)
+      setSaveError(t("networkError"))
       // The freshly-uploaded blob is unreferenced — remove it.
       if (uploadedPath) await deleteStorageObject(uploadedPath)
     } finally {
@@ -752,11 +753,11 @@ function ItemEditModal({
         onDeleted()
         onClose()
       } else {
-        setSaveError(res.error ?? "Failed")
+        setSaveError(res.error ?? t("actionFailed"))
         setConfirmingDelete(false)
       }
     } catch {
-      setSaveError("Network error")
+      setSaveError(t("networkError"))
     } finally {
       setDeleting(false)
     }
@@ -1421,7 +1422,7 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
       })
       .catch((e: unknown) => {
         logError(e, "menu-editor load")
-        setError(e instanceof Error ? e.message : String(e))
+        setError(t("loadFailedGeneric"))
         setLoading(false)
       })
   }, [queryClient])
@@ -1468,10 +1469,11 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
         setTimeout(() => setPublishSuccess(false), 2000)
         queryClient.invalidateQueries({ queryKey: queryKeys.menu })
       } else {
-        setPublishError(res.error ?? "Publish failed")
+        setPublishError(res.error ?? t("publishFailed"))
       }
     } catch (e) {
-      setPublishError(e instanceof Error ? e.message : String(e))
+      console.error("[menu-editor] publish failed", e)
+      setPublishError(t("publishFailed"))
     } finally {
       setPublishing(false)
     }
@@ -1500,10 +1502,11 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
         setTimeout(() => setPublishSuccess(false), 2000)
         queryClient.invalidateQueries({ queryKey: queryKeys.menu })
       } else {
-        setPublishError(res.error ?? "Full publish failed")
+        setPublishError(res.error ?? t("publishFailed"))
       }
     } catch (e) {
-      setPublishError(e instanceof Error ? e.message : String(e))
+      console.error("[menu-editor] full publish failed", e)
+      setPublishError(t("publishFailed"))
     } finally {
       setPublishing(false)
     }
@@ -1537,7 +1540,7 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
       if (!res.ok) {
         // Roll back optimistic state on DB failure (FK, PIN, network)
         if (snapshot) setData(snapshot)
-        setCatError(res.error ?? "Failed")
+        setCatError(res.error ?? t("actionFailed"))
         setConfirmingDeleteCat(null)
         return
       }
@@ -1559,10 +1562,11 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
           queryClient.invalidateQueries({ queryKey: queryKeys.menu })
         } else {
           // Keep dirty flag for manual retry; admin list already optimistically cleaned
-          setPublishError(pub.error ?? "Publish failed — category removed from DB but storefront still shows old menu. Tap Publish to retry.")
+          setPublishError(pub.error ?? t("publishFailed"))
         }
       } catch (e) {
-        setPublishError(e instanceof Error ? e.message : String(e))
+        console.error("[menu-editor] post-delete publish failed", e)
+        setPublishError(t("publishFailed"))
       } finally {
         setPublishing(false)
         // Re-validate from Supabase to guarantee consistency with concurrent edits
@@ -1570,7 +1574,7 @@ export default function MenuEditor({ onBack }: { onBack: () => void }) {
       }
     } catch {
       if (snapshot) setData(snapshot)
-      setCatError("Network error")
+      setCatError(t("networkError"))
       setConfirmingDeleteCat(null)
     }
   }
