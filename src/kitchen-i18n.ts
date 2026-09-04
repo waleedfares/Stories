@@ -100,7 +100,6 @@ export const kitchenStrings = {
   toggleAvailability: { en: "Toggle Availability", ar: "تبديل التوفر" },
   availabilityUpdateFailed: { en: "Failed to update availability", ar: "فشل تحديث التوفر" },
   availabilitySyncing: { en: "Syncing…", ar: "جارٍ المزامنة…" },
-  availabilitySynced: { en: "Saved ✓", ar: "تم الحفظ ✓" },
   availabilityRetry: { en: "Retry", ar: "إعادة المحاولة" },
   questionsAndOptions: { en: "Questions & Options", ar: "الأسئلة والخيارات" },
   uploadPhoto: { en: "Upload photo", ar: "رفع صورة" },

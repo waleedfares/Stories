@@ -1189,25 +1189,14 @@ function ItemCard({
   const queryClient = useQueryClient()
   const [modalOpen, setModalOpen] = useState(false)
   const [availabilityError, setAvailabilityError] = useState<string | null>(null)
-  // Optimistic sync state: idle → syncing → saved (auto-clears) | failed (revert + retry)
-  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "saved" | "failed">("idle")
+  // Optimistic sync state: idle → syncing → idle | failed (revert + retry).
+  // No success pill — the syncing badge just disappears on success.
+  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "failed">("idle")
   const [failedTarget, setFailedTarget] = useState<boolean | null>(null)
   const availabilityRequestRef = useRef(false)
-  const savedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const isManuallyAvailable = item.isAvailable !== false
   const isSyncing = syncStatus === "syncing"
-
-  useEffect(() => {
-    return () => {
-      if (savedTimeoutRef.current) clearTimeout(savedTimeoutRef.current)
-    }
-  }, [])
-
-  function scheduleSavedClear() {
-    if (savedTimeoutRef.current) clearTimeout(savedTimeoutRef.current)
-    savedTimeoutRef.current = setTimeout(() => setSyncStatus("idle"), 2000)
-  }
 
   async function handleQuickAvailabilityToggle(retryTarget?: boolean) {
     if (availabilityRequestRef.current) return
@@ -1217,10 +1206,6 @@ function ItemCard({
     // otherwise there is nothing to do.
     if (nextAvailable === prevAvailable && retryTarget === undefined) return
     availabilityRequestRef.current = true
-    if (savedTimeoutRef.current) {
-      clearTimeout(savedTimeoutRef.current)
-      savedTimeoutRef.current = null
-    }
     // Optimistic flip: staff sees the new state in 0ms, sync happens in background.
     onAvailabilityUpdated(item.id, nextAvailable)
     setSyncStatus("syncing")
@@ -1261,12 +1246,11 @@ function ItemCard({
         return
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.menu })
-      setSyncStatus("saved")
-      scheduleSavedClear()
-      // Storefront publish runs non-blocking AFTER the Saved tick is already
-      // scheduled: staff never waits on it. DB failure above reverts; publish
-      // failure keeps the (correct) DB value and relies on the global dirty
-      // banner for manual retry.
+      // Success: back to idle with no pill — the syncing badge just disappears.
+      // Storefront publish runs non-blocking: staff never waits on it. DB
+      // failure above reverts; publish failure keeps the (correct) DB value
+      // and relies on the global dirty banner for manual retry.
+      setSyncStatus("idle")
       // Fix: keep dirty on auto-publish failure so manual Publish can retry
       void publishMenuJsonForIds(pin, [item.id])
         .then((pub) => {
@@ -1364,18 +1348,12 @@ function ItemCard({
             </button>
           </div>
         </div>
-        {syncStatus !== "idle" && (
+        {(syncStatus === "syncing" || syncStatus === "failed") && (
           <div className="mt-2 flex items-center gap-2" aria-live="polite">
             {syncStatus === "syncing" && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/30 bg-gold/10 px-2.5 py-1 text-[11px] font-bold text-gold">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {t("availabilitySyncing")}
-              </span>
-            )}
-            {syncStatus === "saved" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
-                <Check className="h-3 w-3" />
-                {t("availabilitySynced")}
               </span>
             )}
             {syncStatus === "failed" && (
