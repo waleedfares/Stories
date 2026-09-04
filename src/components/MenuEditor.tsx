@@ -1190,14 +1190,11 @@ function ItemCard({
   const queryClient = useQueryClient()
   const [modalOpen, setModalOpen] = useState(false)
   const [availabilityError, setAvailabilityError] = useState<string | null>(null)
-  // Optimistic sync state: idle → syncing → idle | failed (revert + retry).
-  // No success pill — the syncing badge just disappears on success.
-  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "failed">("idle")
+  const [syncStatus, setSyncStatus] = useState<"idle" | "failed">("idle")
   const [failedTarget, setFailedTarget] = useState<boolean | null>(null)
   const availabilityRequestRef = useRef(false)
 
   const isManuallyAvailable = item.isAvailable !== false
-  const isSyncing = syncStatus === "syncing"
 
   async function handleQuickAvailabilityToggle(retryTarget?: boolean) {
     if (availabilityRequestRef.current) return
@@ -1207,9 +1204,9 @@ function ItemCard({
     // otherwise there is nothing to do.
     if (nextAvailable === prevAvailable && retryTarget === undefined) return
     availabilityRequestRef.current = true
-    // Optimistic flip: staff sees the new state in 0ms, sync happens in background.
+    // Optimistic flip: staff sees the new state in 0ms, sync happens silently in background.
     onAvailabilityUpdated(item.id, nextAvailable)
-    setSyncStatus("syncing")
+    setSyncStatus("idle")
     setAvailabilityError(null)
     setFailedTarget(null)
     const revert = (message: string, target: boolean) => {
@@ -1247,12 +1244,10 @@ function ItemCard({
         return
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.menu })
-      // Success: back to idle with no pill — the syncing badge just disappears.
+      setSyncStatus("idle")
       // Storefront publish runs non-blocking: staff never waits on it. DB
       // failure above reverts; publish failure keeps the (correct) DB value
       // and relies on the global dirty banner for manual retry.
-      setSyncStatus("idle")
-      // Fix: keep dirty on auto-publish failure so manual Publish can retry
       void publishMenuJsonForIds(pin, [item.id])
         .then((pub) => {
           if (pub.ok) queryClient.invalidateQueries({ queryKey: queryKeys.menu })
@@ -1313,26 +1308,24 @@ function ItemCard({
             <button
               type="button"
               onClick={() => void handleQuickAvailabilityToggle()}
-              disabled={isSyncing}
               aria-pressed={isManuallyAvailable}
               aria-label={t("toggleAvailability")}
               title={t("toggleAvailability")}
               className={
-                "availability-toggle flex h-12 min-w-[7.5rem] flex-1 items-center justify-between rounded-full border px-2 transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-70 sm:w-32 sm:flex-none " +
-                (isSyncing ? "availability-toggle--saving " : "") +
+                "availability-toggle flex h-12 min-w-[7.5rem] flex-1 items-center justify-between rounded-full border px-2 transition-all duration-300 sm:w-32 sm:flex-none " +
                 (isManuallyAvailable
                   ? "availability-toggle--on border-emerald-500/50 bg-emerald-500/15 text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.10)]"
                   : "availability-toggle--off border-red-500/50 bg-red-500/15 text-red-300 shadow-[0_0_24px_rgba(239,68,68,0.10)]")
               }
             >
               <span
-                key={`${item.id}-${isManuallyAvailable}-${isSyncing}`}
+                key={`${item.id}-${isManuallyAvailable}`}
                 className={
                   "availability-toggle__thumb grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 " +
                   (isManuallyAvailable ? "bg-emerald-500 text-bg" : "bg-red-500 text-white")
                 }
               >
-                {isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}
+                <Power className="h-4 w-4" />
               </span>
               <span className="availability-toggle__label min-w-0 flex-1 text-center text-xs font-bold">
                 {isManuallyAvailable ? t("itemAvailable") : t("itemUnavailable")}
@@ -1349,26 +1342,18 @@ function ItemCard({
             </button>
           </div>
         </div>
-        {(syncStatus === "syncing" || syncStatus === "failed") && (
+        {syncStatus === "failed" && (
           <div className="mt-2 flex items-center gap-2" aria-live="polite">
-            {syncStatus === "syncing" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/30 bg-gold/10 px-2.5 py-1 text-[11px] font-bold text-gold">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {t("availabilitySyncing")}
-              </span>
-            )}
-            {syncStatus === "failed" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-bold text-red-300">
-                {t("availabilityUpdateFailed")}
-                <button
-                  type="button"
-                  onClick={() => void handleQuickAvailabilityToggle(failedTarget ?? !isManuallyAvailable)}
-                  className="rounded-full bg-red-500 px-2.5 py-0.5 text-[11px] font-bold text-white transition-colors active:bg-red-600"
-                >
-                  {t("availabilityRetry")}
-                </button>
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-bold text-red-300">
+              {t("availabilityUpdateFailed")}
+              <button
+                type="button"
+                onClick={() => void handleQuickAvailabilityToggle(failedTarget ?? !isManuallyAvailable)}
+                className="rounded-full bg-red-500 px-2.5 py-0.5 text-[11px] font-bold text-white transition-colors active:bg-red-600"
+              >
+                {t("availabilityRetry")}
+              </button>
+            </span>
           </div>
         )}
         {availabilityError && syncStatus !== "failed" && (
