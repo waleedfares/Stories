@@ -198,12 +198,26 @@ function pad(h: number): string {
   return String(h).padStart(2, "0")
 }
 
+function formatHour12(hour: number): string {
+  const normalized = ((hour % 24) + 24) % 24
+  return `${normalized % 12 || 12} ${normalized < 12 ? "AM" : "PM"}`
+}
+
+function formatTime12(time: string): string {
+  const [rawHour, rawMinute = "00"] = time.split(":")
+  const hour = Number.parseInt(rawHour, 10)
+  if (Number.isNaN(hour)) return time
+  const normalized = ((hour % 24) + 24) % 24
+  const minutes = rawMinute === "00" ? "" : `:${rawMinute}`
+  return `${normalized % 12 || 12}${minutes} ${normalized < 12 ? "AM" : "PM"}`
+}
+
 function hourRangeLabel(hour: number): string {
-  return `${pad(hour)}:00-${pad((hour + 1) % 24)}:00`
+  return `${formatHour12(hour)}–${formatHour12(hour + 1)}`
 }
 
 function windowLabel(window: NotServedWindow): string {
-  return `${window.from.slice(0, 5)}-${window.to.slice(0, 5)}`
+  return `${formatTime12(window.from)}–${formatTime12(window.to)}`
 }
 
 function toHour(t: string): number | null {
@@ -976,78 +990,71 @@ function ItemEditModal({
 
             {/* Time windows */}
             <Field label={t("timeWindowsLabel")} full>
-              <div
-                className={
-                  "mb-4 rounded-2xl border px-4 py-3 " +
-                  (windows.length === 0
-                    ? "border-emerald-500/40 bg-emerald-500/10"
-                    : "border-red-500/40 bg-red-500/10")
-                }
-              >
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p
-                      className={
-                        "text-sm font-extrabold " +
-                        (windows.length === 0 ? "text-emerald-300" : "text-red-300")
-                      }
-                    >
-                      {windows.length === 0 ? t("hoursAvailableAllDay") : t("hoursBlockedSummary")}
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-muted">{t("notAvailableHint")}</p>
-                  </div>
-                  {windows.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {windows.map((w, i) => (
-                        <span
-                          key={i}
-                          className="rounded-full border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-xs font-bold text-red-200"
+              <div className="mb-4 overflow-hidden rounded-2xl border border-border bg-surface-2/40">
+                <div className="p-4 sm:p-5">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span
+                        className={
+                          "grid h-9 w-9 shrink-0 place-items-center rounded-xl " +
+                          (windows.length === 0
+                            ? "bg-emerald-500/12 text-emerald-300"
+                            : "bg-red-500/12 text-red-300")
+                        }
+                      >
+                        {windows.length === 0 ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />}
+                      </span>
+                      <div className="min-w-0">
+                        <p
+                          className={
+                            "text-sm font-extrabold " +
+                            (windows.length === 0 ? "text-emerald-300" : "text-red-300")
+                          }
                         >
-                          {windowLabel(w)}
-                        </span>
-                      ))}
+                          {windows.length === 0 ? t("hoursAvailableAllDay") : t("hoursBlockedSummary")}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-muted">{t("notAvailableHint")}</p>
+                        {windows.length > 0 && (
+                          <div className="mt-2.5 flex flex-wrap gap-1.5" dir="ltr">
+                            {windows.map((w, i) => (
+                              <span
+                                key={i}
+                                className="rounded-lg border border-red-500/25 bg-red-500/10 px-2 py-1 text-[11px] font-bold text-red-200"
+                              >
+                                {windowLabel(w)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              </div>
 
-              <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-surface-2/40 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-muted">
-                    <span className="flex items-center gap-1.5">
-                      <span className="h-2.5 w-2.5 rounded-full bg-red-400" />
-                      {t("itemUnavailable")}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="h-2.5 w-2.5 rounded-full bg-surface" />
-                      {t("itemAvailable")}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => patch({ hours: [] })}
-                    className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm font-bold text-emerald-300 transition-colors active:bg-emerald-500/20"
-                  >
-                    {t("hoursReset")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => patch({ hours: [...HOURS] })}
-                    className="rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-sm font-bold text-red-300 transition-colors active:bg-red-500/20"
-                  >
-                    {t("hoursAllDay")}
-                  </button>
+                    <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
+                      <button
+                        type="button"
+                        onClick={() => patch({ hours: [] })}
+                        className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3 py-2 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/15 active:scale-[0.98]"
+                      >
+                        {t("hoursReset")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => patch({ hours: [...HOURS] })}
+                        className="rounded-xl border border-red-500/25 bg-red-500/[0.08] px-3 py-2 text-xs font-bold text-red-300 transition-colors hover:bg-red-500/15 active:scale-[0.98]"
+                      >
+                        {t("hoursAllDay")}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-5 border-t border-border/80 bg-black/10 p-3 sm:p-4">
                   {HOUR_GROUPS.map((group) => (
                     <div key={group.label}>
-                      <p className="mb-2 text-xs font-extrabold uppercase tracking-widest text-muted">
+                      <p className="mb-2 text-[10px] font-extrabold uppercase tracking-[0.18em] text-muted">
                         {t(group.label)}
                       </p>
-                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6" dir="ltr">
+                      <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6" dir="ltr">
                         {group.hours.map((h) => {
                           const off = form.hours.includes(h)
                           return (
@@ -1055,18 +1062,16 @@ function ItemEditModal({
                               key={h}
                               type="button"
                               onClick={() => toggleHour(h)}
+                              aria-label={`${hourRangeLabel(h)} — ${off ? t("itemUnavailable") : t("itemAvailable")}`}
                               aria-pressed={off}
                               className={
-                                "flex min-h-14 flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition-all active:scale-[0.98] " +
+                                "min-h-11 rounded-lg border px-1.5 py-2 text-center text-xs font-extrabold transition-all active:scale-[0.97] " +
                                 (off
-                                  ? "border-red-500/70 bg-red-500/20 text-red-200 shadow-[0_0_18px_rgba(239,68,68,0.12)]"
-                                  : "border-border bg-surface text-muted active:border-emerald-500/50 active:bg-emerald-500/10")
+                                  ? "border-red-500/50 bg-red-500/15 text-red-200"
+                                  : "border-white/[0.07] bg-white/[0.025] text-muted hover:border-gold/25 hover:text-foreground")
                               }
                             >
-                              <span className="text-sm font-extrabold">{pad(h)}</span>
-                              <span className="mt-0.5 text-[10px] font-semibold opacity-75">
-                                {hourRangeLabel(h)}
-                              </span>
+                              {formatHour12(h)}
                             </button>
                           )
                         })}
@@ -1095,11 +1100,7 @@ function ItemEditModal({
             <section>
               <SectionHeader title={t("dangerZone")} />
               <div className="rounded-2xl border-2 border-red-500/30 bg-red-500/5 p-5">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-base font-bold text-red-300">{t("deleteItem")}</p>
-                    <p className="mt-1 text-sm text-red-300/70">{t("deleteItemHint")}</p>
-                  </div>
+                <div className="flex justify-center">
                   {confirmingDelete ? (
                     <div className="flex shrink-0 items-center gap-2">
                       <button

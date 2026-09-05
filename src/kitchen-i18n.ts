@@ -10,6 +10,7 @@ export const kitchenStrings = {
   newOrder: { en: "New", ar: "جديد" },
   newDay: { en: "New Day", ar: "يوم جديد" },
   items: { en: "items", ar: "بنود" },
+  total: { en: "Total", ar: "الإجمالي" },
   loading: { en: "Loading orders...", ar: "جارٍ تحميل الطلبات..." },
   loadError: { en: "Failed to load orders", ar: "فشل تحميل الطلبات" },
   refresh: { en: "Refresh", ar: "تحديث" },
