@@ -13,7 +13,8 @@ export interface MenuRow {
   description_ar: string
   price: number | string
   image: string | null
-  image_base64: string | null
+  /** @deprecated C-Drop: R2 is canonical. Kept optional so old rows still type-check; never read. */
+  image_base64?: string | null
   tag_en: string | null
   tag_ar: string | null
   modifiers: unknown
@@ -95,13 +96,8 @@ export function formatMenuPayload(
       label: { en: row.label_en, ar: row.label_ar },
     })),
     menu: sortedRows.map((row) => {
-      // Upload-time base64 (image_base64) stored once — publish both R2 URL (fallback) and inline base64 (single-request).
-      // No Worker fetch storm: pass-through from DB.
+      // C-Drop: R2 is canonical — publish R2 URL only. No inline base64 (was DB pass-through).
       const image = normalizeImage(row.image, r2PublicUrl)
-      const imageBase64 =
-        row.image_base64 && row.image_base64.trim().startsWith("data:image/")
-          ? row.image_base64.trim()
-          : undefined
       const tag = row.tag_en ? { en: row.tag_en, ar: row.tag_ar ?? "" } : undefined
 
       return {
@@ -111,7 +107,6 @@ export function formatMenuPayload(
         description: { en: row.description_en, ar: row.description_ar },
         price: Number(row.price),
         ...(image ? { image } : {}),
-        ...(imageBase64 ? { imageBase64 } : {}),
         ...(tag ? { tag } : {}),
         modifiers: Array.isArray(row.modifiers) ? row.modifiers : [],
         notServedWindows: normalizeWindows(row.not_served_windows),

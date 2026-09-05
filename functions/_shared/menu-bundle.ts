@@ -4,7 +4,7 @@ import { r2Get } from "./r2-bucket"
 // Shared bundle helpers used by both CLI (scripts/export-menu-bundle.ts) and edge (functions/r2/export-menu.ts)
 // Legacy: buildMenuBin -> [4B BE headerLen][JSON][packed WebP] (kept for migration)
 // Split: buildSplitBundle -> menu-meta.json (JSON with imageOffset/imageLength, no Base64) + images.bin (raw packed WebP, no header)
-// Image handling: decode image_base64 zero-hop, fallback fetch R2_PUBLIC_URL, resize via sharp/canvas when available (400px Q62)
+// Image handling: C-Drop — R2 is canonical. Fetch R2_PUBLIC_URL / R2 binding, resize via sharp/canvas when available (400px Q62)
 // Edge runtime fallback: if sharp unavailable, pass-through raw buffer to avoid build failure
 
 export interface BundleMenuItem {
@@ -143,8 +143,7 @@ async function buildShardedBundleIndex(
   let fetchHit = 0
   let miss = 0
 
-  // Prefer R2 fetch/get over base64 — every uploaded image lives in R2.
-  // Base64 kept as fallback.
+  // C-Drop: R2 is canonical for every uploaded image. No image_base64 fallback.
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
     if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
@@ -161,22 +160,16 @@ async function buildShardedBundleIndex(
             }
             const b = await fetchR2ImageBuffer(row.image, r2PublicUrl)
             if (b && b.length > 0) return resizeTo400WebP(b)
-            const raw = decodeBase64Image(row.image_base64)
-            if (raw && raw.length > 0) {
-              console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
-              return resizeTo400WebP(raw)
-            }
             return null
           } catch (err) {
             console.warn(`[shard] error getting image for row ${row.id}:`, err)
-            const raw = decodeBase64Image(row.image_base64)
-            if (raw && raw.length > 0) return resizeTo400WebP(raw)
             return null
           }
         })(),
       })
     } else {
-      const raw = decodeBase64Image(row.image_base64)
+      // Legacy: image column itself may hold a data URL (pre-R2 rows) — decode directly, no DB column needed.
+      const raw = decodeBase64Image(row.image)
       if (raw && raw.length > 0) {
         const resized = await resizeTo400WebP(raw)
         tempBuffers[i] = resized
@@ -333,21 +326,17 @@ async function buildBundleIndex(
   let fetchHit = 0
   let miss = 0
 
-  // Fix 1: prefer R2 fetch over base64 (see buildShardedBundleIndex)
+  // C-Drop: R2 is canonical, no image_base64 fallback (see buildShardedBundleIndex)
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
     if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
       pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => {
         if (b) return resizeTo400WebP(b)
-        const raw = decodeBase64Image(row.image_base64)
-        if (raw && raw.length > 0) {
-          console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
-          return resizeTo400WebP(raw)
-        }
         return null
       }) })
     } else {
-      const raw = decodeBase64Image(row.image_base64)
+      // Legacy data-URL in image column (no DB column needed).
+      const raw = decodeBase64Image(row.image)
       if (raw && raw.length > 0) {
         const resized = await resizeTo400WebP(raw)
         tempBuffers[i] = resized
@@ -454,21 +443,17 @@ export async function buildMenuBin(
   let fetchHit = 0
   let miss = 0
 
-  // Fix 1: prefer R2 fetch over base64 (see buildShardedBundleIndex)
+  // C-Drop: R2 is canonical, no image_base64 fallback (see buildShardedBundleIndex)
   for (let i = 0; i < sortedRows.length; i++) {
     const row = sortedRows[i]
     if (row.image && row.image.trim() && !row.image.trim().startsWith("data:image/")) {
       pendingFetches.push({ idx: i, promise: fetchR2ImageBuffer(row.image, r2PublicUrl).then(async (b) => {
         if (b) return resizeTo400WebP(b)
-        const raw = decodeBase64Image(row.image_base64)
-        if (raw && raw.length > 0) {
-          console.warn(`[shard] R2 miss for row ${row.id} image=${row.image} → base64 fallback`)
-          return resizeTo400WebP(raw)
-        }
         return null
       }) })
     } else {
-      const raw = decodeBase64Image(row.image_base64)
+      // Legacy data-URL in image column (no DB column needed).
+      const raw = decodeBase64Image(row.image)
       if (raw && raw.length > 0) {
         const resized = await resizeTo400WebP(raw)
         tempBuffers[i] = resized

@@ -9,10 +9,9 @@ import { r2Put } from "../_shared/r2-bucket"
 // buster (see useSplitMenu) as defense-in-depth. Shards stay immutable below.
 const MENU_CACHE_CONTROL = "public, max-age=0, s-maxage=0, must-revalidate"
 const SHARD_CACHE_CONTROL = "public, max-age=31536000, immutable"
-// Fix 1: split columns — full/shard rebuild must NOT include image_base64 (R2 is canonical, see menu-bundle.ts).
-// image_base64 kept only for single-row dirty fetch fallback during migration (2-week threshold). After threshold, remove _WITH_BASE64 entirely.
+// C-Drop: R2 is canonical for all dish images. Full + incremental reads use
+// LIGHT columns only (no image_base64). The _WITH_BASE64 variant was removed.
 const MENU_COLUMNS_LIGHT = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
-const MENU_COLUMNS_WITH_BASE64 = `${MENU_COLUMNS_LIGHT},image_base64`
 // Back-compat alias for scripts that import MENU_COLUMNS (now light)
 const MENU_COLUMNS = MENU_COLUMNS_LIGHT
 const CATEGORY_COLUMNS = "id,label_en,label_ar"
@@ -112,8 +111,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     // Explicit limit 1000 prevents silent PostgREST default truncation (fails loud if >1000 items)
-    // Fix 1: incremental publish now truly fetches only categories + dirty rows from Supabase (~10-30 KB) + existing menu.json from R2 (free).
-    // Full reads use MENU_COLUMNS_LIGHT (no image_base64); dirty rows use _WITH_BASE64 only as migration fallback until R2 miss==0 for 2 weeks.
+    // C-Drop: incremental publish fetches only categories + dirty rows (LIGHT, R2 for images) + existing menu.json from R2 (free).
     let categories: CategoryRow[]
     let payload: ReturnType<typeof formatMenuPayload>
     // Keep full rows for split reuse to avoid duplicate fetch (saves ~50% CPU on full publish path)
@@ -138,10 +136,10 @@ export const onRequestPost: PagesFunction = async (context) => {
 
         if (existingRes && typeof existingRes === "object" && Array.isArray((existingRes as { menu?: unknown }).menu) && Array.isArray((existingRes as { categories?: unknown }).categories)) {
           const existing = existingRes as { categories: Array<{ id: string; label: { en: string; ar: string } }>; menu: Array<Record<string, unknown>> }
-          // Fetch only dirty rows from Supabase via individual eq filters (1-3 rows typical) — with base64 fallback for migration
+          // Fetch only dirty rows from Supabase via individual eq filters (1-3 rows typical) — LIGHT columns, R2 is canonical for images
           const dirtyRowsArrays = await Promise.all(
             dirtyIds.map(async (id) => {
-              const res = await fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS_WITH_BASE64}&id=eq.${encodeURIComponent(id)}`, {
+              const res = await fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS_LIGHT}&id=eq.${encodeURIComponent(id)}`, {
                 headers: supabaseHeaders,
               })
               if (!res.ok) throw new Error(`Failed to fetch dirty row ${id}: HTTP ${res.status}`)
@@ -251,7 +249,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         sRows = fullRows
       } else if (incrementalDirtyRows && incrementalExistingForShards) {
         // Incremental: synthesize MenuRow[] from merged payload without Supabase full scan.
-        // R2 is canonical for images — set image_base64=null so builder fetches R2 (base64 fallback only if R2 miss, see menu-bundle.ts).
+        // R2 is canonical for images — builder fetches R2 (no base64 fallback, see menu-bundle.ts).
         sCats = categories
         const dirtyById = new Map(incrementalDirtyRows.map((r) => [r.id, r]))
         const mergedMenuAny = payload.menu as unknown as Array<Record<string, unknown>>
@@ -259,7 +257,7 @@ export const onRequestPost: PagesFunction = async (context) => {
           const id = String((m as { id: string }).id)
           const dirty = dirtyById.get(id)
           if (dirty) return dirty
-          const anyM = m as unknown as { category?: unknown; category_id?: unknown; title?: unknown; description?: unknown; price?: unknown; image?: unknown; imageBase64?: unknown; image_base64?: unknown; tag?: unknown; modifiers?: unknown; notServedWindows?: unknown; not_served_windows?: unknown; isAvailable?: unknown; is_available?: unknown; unavailableDates?: unknown; unavailable_dates?: unknown; created_at?: unknown }
+          const anyM = m as unknown as { category?: unknown; category_id?: unknown; title?: unknown; description?: unknown; price?: unknown; image?: unknown; imageBase64?: unknown; tag?: unknown; modifiers?: unknown; notServedWindows?: unknown; not_served_windows?: unknown; isAvailable?: unknown; is_available?: unknown; unavailableDates?: unknown; unavailable_dates?: unknown; created_at?: unknown }
           const title = (anyM.title as { en?: string; ar?: string } | undefined) ?? { en: "", ar: "" }
           const descr = (anyM.description as { en?: string; ar?: string } | undefined) ?? { en: "", ar: "" }
           const tag = anyM.tag as { en?: string; ar?: string } | undefined
@@ -273,7 +271,6 @@ export const onRequestPost: PagesFunction = async (context) => {
             description_ar: String(descr.ar ?? ""),
             price: Number(anyM.price ?? 0),
             image: typeof anyM.image === "string" ? anyM.image : null,
-            image_base64: null,
             tag_en: tag?.en ?? null,
             tag_ar: tag?.ar ?? null,
             modifiers: Array.isArray(anyM.modifiers) ? anyM.modifiers : [],

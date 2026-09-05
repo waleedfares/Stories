@@ -586,7 +586,6 @@ function ItemEditModal({
       }
 
       let imageToSave: string | null | undefined = form.image.trim() || null
-      let imageBase64ToSave: string | null | undefined = form.imageBase64 ?? null
       let oldImagePath: string | undefined
       const isClear = form.clearImage === true
 
@@ -598,18 +597,15 @@ function ItemEditModal({
         }
         uploadedPath = result.path
         imageToSave = result.path!
-        imageBase64ToSave = stagedImage.dataUrl
         oldImagePath = result.oldPath
       } else if (isClear) {
         // Explicit clear — send NULL with p_clear_image=true (Fix 2)
         imageToSave = null
-        imageBase64ToSave = null
         // Also delete old storage object after successful RPC (handled below)
         if (item.image) oldImagePath = extractStoragePath(item.image)
       } else {
         // Preserve existing image via COALESCE — zero egress (Fix 2, no fetchMenuItemImageBase64)
         imageToSave = undefined as unknown as string | null
-        imageBase64ToSave = undefined as unknown as string | null
       }
 
       const commonFields = {
@@ -623,10 +619,10 @@ function ItemEditModal({
         modifiers: form.modifiers,
       }
       const imageFields = stagedImage
-        ? { image: imageToSave as string | null, image_base64: imageBase64ToSave as string | null, clearImage: false }
+        ? { image: imageToSave as string | null, clearImage: false }
         : isClear
-          ? { image: null as string | null, image_base64: null as string | null, clearImage: true }
-          : { image: undefined as unknown as string | null, image_base64: undefined as unknown as string | null, clearImage: false }
+          ? { image: null as string | null, clearImage: true }
+          : { image: undefined as unknown as string | null, clearImage: false }
       const updateFields: import("../lib/supabase").MenuUpdate = { ...commonFields, ...imageFields }
       const hasImageChangeForSave = !!stagedImage
       // Fix: windows JSON order is not stable — compare sorted hours instead of raw JSON string
@@ -647,7 +643,6 @@ function ItemEditModal({
               description_ar: commonFields.description_ar,
               price: commonFields.price,
               image: stagedImage ? (imageToSave as string | null) : null,
-              image_base64: stagedImage ? (imageBase64ToSave as string | null) : null,
               not_served_windows: commonFields.not_served_windows,
               is_available: commonFields.is_available,
               modifiers: commonFields.modifiers,
@@ -1231,7 +1226,6 @@ function ItemCard({
         price: item.price,
         // Omit image fields — COALESCE preserves existing (Fix 2)
         image: undefined as unknown as string | null,
-        image_base64: undefined as unknown as string | null,
         not_served_windows: item.notServedWindows ?? [],
         is_available: nextAvailable,
         modifiers: item.modifiers ?? [],
