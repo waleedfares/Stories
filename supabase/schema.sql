@@ -73,10 +73,8 @@ create table if not exists public.orders (
   table_number   text not null,
   customer_name  text not null,
   notes          text not null default '',
-  payment_method text not null default 'waiter',
   items          jsonb not null,
   total          numeric not null,
-  status         text not null default 'pending',
   paid           boolean not null default false
 );
 
@@ -532,9 +530,9 @@ begin
 
   -- Insert; table_number always comes from the token, never the client.
   insert into public.orders (
-    table_number, customer_name, notes, payment_method, items, total, paid
+    table_number, customer_name, notes, items, total, paid
   ) values (
-    v_table, btrim(p_customer_name), coalesce(p_notes, ''), 'waiter', v_items, v_total, false
+    v_table, btrim(p_customer_name), coalesce(p_notes, ''), v_items, v_total, false
   )
   returning id into v_id;
   return v_id;

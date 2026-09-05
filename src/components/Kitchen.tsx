@@ -66,7 +66,6 @@ interface KitchenOrder {
   table_number: string
   customer_name: string
   notes: string
-  payment_method: string
   items: KitchenOrderItem[]
   total: number
   paid: boolean

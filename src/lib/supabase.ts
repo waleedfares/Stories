@@ -987,7 +987,6 @@ export interface OrderPayload {
   table_number: string
   customer_name: string
   notes: string
-  payment_method: "waiter"
   local_date: string
   local_time: string
   items: Array<{
@@ -1031,7 +1030,6 @@ export function buildOrderPayload(args: {
     table_number: args.tableNumber,
     customer_name: args.customerName.trim(),
     notes: args.notes.trim(),
-    payment_method: "waiter",
     local_date: localDateKey(now),
     local_time: localTimeKey(now),
     items: args.lines.map((l) => ({
@@ -1298,14 +1296,14 @@ export async function fetchTableOrdersSummary(tableNumber: string): Promise<any[
   return fetchTableOrdersPage(tableNumber, { limit: 30 })
 }
 
-// Full detail for a single order (items + notes + payment_method). Fetch by exact id.
+// Full detail for a single order (items + notes). Fetch by exact id.
 export async function fetchOrderDetail(orderId: string): Promise<any | null> {
   if (!supabase) {
     throw new Error(GENERIC_ERROR)
   }
   const { data, error } = await supabase
     .from("orders")
-    .select("id, created_at, table_number, customer_name, notes, payment_method, items, total, paid")
+    .select("id, created_at, table_number, customer_name, notes, items, total, paid")
     .eq("id", orderId)
     .single()
 
