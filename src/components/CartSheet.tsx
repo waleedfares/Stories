@@ -104,16 +104,18 @@ export default function CartSheet({
 
         {placed ? (
           <div className="flex flex-col items-center gap-4 px-6 py-16 text-center">
-            <div className="order-success-mark grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-gold/15 text-gold">
-              <span className="order-success-shine" aria-hidden="true" />
-              <Check className="order-success-icon h-8 w-8" />
+            <div className="order-success" aria-hidden="true">
+              <svg className="order-success-svg" viewBox="0 0 64 64" fill="none">
+                <circle className="order-success-circle" cx="32" cy="32" r="28" />
+                <path className="order-success-tick" d="M22 33.5 28.5 40 43 24.5" />
+              </svg>
             </div>
-            <h3 className="text-xl font-bold text-foreground">{strings.orderPlaced[lang]}</h3>
-            <p className="max-w-xs text-sm leading-relaxed text-muted">{strings.orderPlacedHint[lang]}</p>
+            <h3 className="order-success-title text-xl font-bold text-foreground">{strings.orderPlaced[lang]}</h3>
+            <p className="order-success-sub max-w-xs text-sm leading-relaxed text-muted">{strings.orderPlacedHint[lang]}</p>
             <button
               type="button"
               onClick={onClose}
-              className="mt-2 rounded-full bg-gold px-6 py-3 text-sm font-bold text-bg"
+              className="order-success-cta mt-2 rounded-full bg-gold px-6 py-3 text-sm font-bold text-bg"
             >
               {strings.newOrder[lang]}
             </button>

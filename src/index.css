@@ -405,88 +405,84 @@ body {
   z-index: 1;
 }
 
-/* Order success confirmation */
-@keyframes order-success-pop {
-  0% {
-    opacity: 0;
-    transform: scale(0.55) rotate(-12deg);
-  }
-  58% {
-    opacity: 1;
-    transform: scale(1.12) rotate(4deg);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-}
-
-@keyframes order-success-ring {
+/* Order success confirmation — minimal stroke-draw, no glow/rings/shine */
+@keyframes order-success-enter {
   from {
-    opacity: 0.75;
-    transform: scale(0.72);
+    opacity: 0;
+    transform: scale(0.94);
   }
   to {
-    opacity: 0;
-    transform: scale(1.95);
-  }
-}
-
-@keyframes order-success-shine {
-  from {
-    transform: translateX(-130%) rotate(18deg);
-  }
-  to {
-    transform: translateX(150%) rotate(18deg);
-  }
-}
-
-@keyframes order-success-check {
-  0% {
-    stroke-dashoffset: 28;
-    transform: scale(0.92);
-  }
-  100% {
-    stroke-dashoffset: 0;
+    opacity: 1;
     transform: scale(1);
   }
 }
 
-.order-success-mark {
-  position: relative;
-  isolation: isolate;
-  animation: order-success-pop 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
-  box-shadow: 0 0 32px rgb(197 160 89 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.12);
+@keyframes order-success-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
-.order-success-mark::before,
-.order-success-mark::after {
-  content: "";
-  position: absolute;
-  inset: -0.45rem;
-  z-index: -1;
+@keyframes order-success-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.order-success {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
   border-radius: 9999px;
-  border: 1px solid rgb(197 160 89 / 0.55);
-  animation: order-success-ring 0.9s ease-out both;
+  background: rgb(255 255 255 / 0.045);
+  border: 1px solid rgb(255 255 255 / 0.09);
+  animation: order-success-enter 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
 }
 
-.order-success-mark::after {
-  animation-delay: 0.16s;
+.order-success-svg {
+  width: 72px;
+  height: 72px;
+  display: block;
 }
 
-.order-success-shine {
-  position: absolute;
-  inset: -20%;
-  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent);
-  animation: order-success-shine 0.82s ease-out 0.16s both;
+.order-success-circle {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.22);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 176;
+  stroke-dashoffset: 176;
+  animation: order-success-draw 0.65s cubic-bezier(0.4, 0, 0.2, 1) 0.05s forwards;
 }
 
-.order-success-icon {
-  position: relative;
-  z-index: 1;
-  stroke-dasharray: 28;
-  stroke-dashoffset: 28;
-  animation: order-success-check 0.44s cubic-bezier(0.22, 1, 0.36, 1) 0.28s both;
+.order-success-tick {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 36;
+  stroke-dashoffset: 36;
+  animation: order-success-draw 0.38s cubic-bezier(0.4, 0, 0.2, 1) 0.55s forwards;
+}
+
+.order-success-title {
+  animation: order-success-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.6s both;
+}
+
+.order-success-sub {
+  animation: order-success-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.68s both;
+}
+
+.order-success-cta {
+  animation: order-success-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.76s both;
 }
 
 /* Safe area padding for iOS notch/home indicator */
@@ -519,12 +515,25 @@ body {
   .availability-toggle::before,
   .availability-toggle__thumb,
   .availability-toggle__thumb::after,
-  .order-success-mark,
-  .order-success-mark::before,
-  .order-success-mark::after,
-  .order-success-shine,
-  .order-success-icon {
+  .order-success,
+  .order-success-circle,
+  .order-success-tick,
+  .order-success-title,
+  .order-success-sub,
+  .order-success-cta {
     animation: none !important;
+  }
+
+  .order-success-circle,
+  .order-success-tick {
+    stroke-dashoffset: 0;
+  }
+
+  .order-success-title,
+  .order-success-sub,
+  .order-success-cta {
+    opacity: 1;
+    transform: none;
   }
 
   .animate-menu-card-enter,
