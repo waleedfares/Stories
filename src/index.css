@@ -439,9 +439,6 @@ body {
   place-items: center;
   width: 72px;
   height: 72px;
-  border-radius: 9999px;
-  background: rgb(255 255 255 / 0.045);
-  border: 1px solid rgb(255 255 255 / 0.09);
   animation: order-success-enter 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: transform, opacity;
 }
@@ -450,15 +447,17 @@ body {
   width: 72px;
   height: 72px;
   display: block;
+  overflow: visible;
+  shape-rendering: geometricPrecision;
 }
 
 .order-success-circle {
   fill: none;
-  stroke: rgb(255 255 255 / 0.22);
+  stroke: rgb(255 255 255 / 0.28);
   stroke-width: 1.5;
   stroke-linecap: round;
-  stroke-dasharray: 176;
-  stroke-dashoffset: 176;
+  stroke-dasharray: 201;
+  stroke-dashoffset: 201;
   animation: order-success-draw 0.65s cubic-bezier(0.4, 0, 0.2, 1) 0.05s forwards;
 }
 

@@ -105,9 +105,9 @@ export default function CartSheet({
         {placed ? (
           <div className="flex flex-col items-center gap-4 px-6 py-16 text-center">
             <div className="order-success" aria-hidden="true">
-              <svg className="order-success-svg" viewBox="0 0 64 64" fill="none">
-                <circle className="order-success-circle" cx="32" cy="32" r="28" />
-                <path className="order-success-tick" d="M22 33.5 28.5 40 43 24.5" />
+              <svg className="order-success-svg" viewBox="0 0 72 72" fill="none">
+                <circle className="order-success-circle" cx="36" cy="36" r="32" />
+                <path className="order-success-tick" d="M25.5 37.5 32 44 46.5 28.5" />
               </svg>
             </div>
             <h3 className="order-success-title text-xl font-bold text-foreground">{strings.orderPlaced[lang]}</h3>
