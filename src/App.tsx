@@ -5,7 +5,6 @@ import type { Lang, MenuItem } from "./types"
 import { LangContext, persistLang, storedLang } from "./lang-context"
 import { strings } from "./i18n"
 import { useSplitMenu } from "./hooks/useSplitMenu"
-import { useCategoryImages } from "./hooks/useCategoryImages"
 import { useTableSession } from "./hooks/useTableSession"
 import Header from "./components/Header"
 import CategoryNav from "./components/CategoryNav"
@@ -35,16 +34,14 @@ export default function App() {
   // the menu in view-only mode.
   const { canOrder, tableNumber, token, resolving, tokenInvalid, tokenNetworkError, expired } = useTableSession()
 
-  // Sharded-payload: instant text paint (menu-meta.json ~18KB) then per-category shard images (~130KB each, 400w WebP)
-  // Phase 1 sets categories/menu text immediately (isTextLoading false), Phase 2 hydrates active category images via useCategoryImages
+  // Fetches lightweight menu.json (~20KB) with direct R2/CDN image URLs;
+  // individual dish images lazy-load natively via <img loading="lazy">.
   const {
     categories: bundleCategories,
     menu: bundleMenu,
-    rawMenu: bundleRawMenu,
-    shards: bundleShards,
     isTextLoading,
     error: bundleError,
-  } = useSplitMenu("/menu-meta.json", "/images.bin", { lang })
+  } = useSplitMenu("/menu.json", { lang })
 
   function normalizeSearchText(value: string): string {
     return value
@@ -59,35 +56,7 @@ export default function App() {
   const isSearching = normalizedQuery.length > 0
   const activeCatId = activeCat || bundleCategories[0]?.id || ""
 
-  // When searching, target categories of all matching items so their shards are loaded.
-  // When browsing, target the selected/first category.
-  const activeCategoryIdsForImages = useMemo(() => {
-    if (isSearching) {
-      const queryWords = normalizedQuery.split(" ").filter(Boolean)
-      const matchingCatIds = new Set<string>()
-      for (const item of bundleRawMenu) {
-        const titleText = normalizeSearchText(`${item.title.en} ${item.title.ar}`)
-        if (queryWords.every((word) => titleText.includes(word))) {
-          matchingCatIds.add(item.category)
-        }
-      }
-      return Array.from(matchingCatIds)
-    }
-    return activeCatId ? [activeCatId] : []
-  }, [isSearching, normalizedQuery, bundleRawMenu, activeCatId])
-
-  const { imageUrls: categoryImageUrls } = useCategoryImages(activeCategoryIdsForImages, bundleRawMenu, bundleShards)
-
-  // Merge shard images into menu for display
-  const enrichedMenu = useMemo(() => {
-    if (!bundleShards || categoryImageUrls.size === 0) return bundleMenu
-    return bundleMenu.map((item) => {
-      const url = categoryImageUrls.get(item.id)
-      if (url) return { ...item, image: url, imageUrl: url } as typeof item & { imageUrl: string }
-      return item
-    })
-  }, [bundleMenu, bundleShards, categoryImageUrls])
-  const menuData = bundleCategories.length ? { categories: bundleCategories, menu: enrichedMenu } : undefined
+  const menuData = bundleCategories.length ? { categories: bundleCategories, menu: bundleMenu } : undefined
   const isLoading = isTextLoading
   const menuError = bundleError
 
@@ -300,7 +269,7 @@ export default function App() {
 
         {selectedItem && (
           <MenuItemSheet
-            item={enrichedMenu.find((m) => m.id === selectedItem.id) ?? selectedItem}
+            item={selectedItem}
             onClose={() => setSelectedItem(null)}
             canOrder={canOrder}
           />

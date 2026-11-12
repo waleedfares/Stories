@@ -12,15 +12,32 @@ export interface UploadResult {
   error?: string
 }
 
-function extractBucketPath(value: string): string | null {
-  if (!/^https?:\/\//i.test(value)) {
-    return value || null
+export function extractBucketPath(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.startsWith("data:") || trimmed.startsWith("blob:")) return null
+  const clean = trimmed.split("?")[0].split("#")[0]
+
+  if (!/^https?:\/\//i.test(clean)) {
+    return clean.replace(/^\/+/, "") || null
   }
+
+  const r2Base = (import.meta.env.VITE_R2_PUBLIC_URL || "").replace(/\/+$/, "")
+  if (r2Base && clean.startsWith(`${r2Base}/`)) {
+    return clean.slice(r2Base.length + 1).replace(/^\/+/, "") || null
+  }
+
   const marker = "/menu-images/"
-  const idx = value.indexOf(marker)
-  if (idx === -1) return null
-  const rest = value.slice(idx + marker.length).split("?")[0].split("#")[0]
-  return rest || null
+  const idx = clean.indexOf(marker)
+  if (idx !== -1) {
+    return clean.slice(idx + marker.length).replace(/^\/+/, "") || null
+  }
+
+  const dishesIdx = clean.indexOf("/dishes/")
+  if (dishesIdx !== -1) {
+    return clean.slice(dishesIdx + 1) || null
+  }
+
+  return null
 }
 
 export async function uploadMenuItemImage(

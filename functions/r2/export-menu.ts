@@ -1,14 +1,12 @@
 import { formatMenuPayload, type CategoryRow, type MenuRow } from "../_shared/menu-json"
-import { buildShardedBundle } from "../_shared/menu-bundle"
 import { r2Put } from "../_shared/r2-bucket"
 
 // Edge-proof: `s-maxage=0` forces the Cloudflare edge in front of R2 to
 // revalidate on every request (plain `max-age=0` alone still allows a short
 // stale window at the edge, so an instant customer reload after publish could
-// see the previous menu-meta.json). Client also sends a per-load `?t=` cache
-// buster (see useSplitMenu) as defense-in-depth. Shards stay immutable below.
+// see the previous menu.json). Client also sends a per-load `?t=` cache
+// buster (see useSplitMenu) as defense-in-depth.
 const MENU_CACHE_CONTROL = "public, max-age=0, s-maxage=0, must-revalidate"
-const SHARD_CACHE_CONTROL = "public, max-age=31536000, immutable"
 // C-Drop: R2 is canonical for all dish images. Full + incremental reads use
 // LIGHT columns only (no image_base64). The _WITH_BASE64 variant was removed.
 const MENU_COLUMNS_LIGHT = "id,category,title_en,title_ar,description_en,description_ar,price,image,tag_en,tag_ar,modifiers,not_served_windows,is_available,unavailable_dates,created_at"
@@ -114,15 +112,9 @@ export const onRequestPost: PagesFunction = async (context) => {
     // C-Drop: incremental publish fetches only categories + dirty rows (LIGHT, R2 for images) + existing menu.json from R2 (free).
     let categories: CategoryRow[]
     let payload: ReturnType<typeof formatMenuPayload>
-    // Keep full rows for split reuse to avoid duplicate fetch (saves ~50% CPU on full publish path)
-    let fullCategories: CategoryRow[] | null = null
-    let fullRows: MenuRow[] | null = null
-    // For incremental shard rebuild without Supabase re-fetch (Fix 1)
-    let incrementalDirtyRows: MenuRow[] | null = null
-    let incrementalExistingForShards: { categories: Array<{ id: string; label: { en: string; ar: string } }>; menu: Array<Record<string, unknown>> } | null = null
 
     if (dirtyIds.length > 0) {
-      // Try incremental: fetch fresh categories (small) + existing R2 bundle + dirty rows (light+base64 fallback)
+      // Try incremental: fetch fresh categories (small) + existing R2 menu.json + dirty rows (light)
       try {
         const [freshCategories, existingRes] = await Promise.all([
           fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, {
@@ -131,7 +123,6 @@ export const onRequestPost: PagesFunction = async (context) => {
           fetch(`${R2_PUBLIC_URL.replace(/\/+$/, "")}/menu.json`, { headers: { Accept: "application/json" }, cache: "no-store" as RequestCache }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         ])
         categories = freshCategories
-        // DEV verification: log Supabase egress for incremental path (should be ~1 KB categories + 19 KB per dirty row, NOT 2.5 MB full)
         console.log(`[egress] categories read: ${freshCategories.length} rows, ${new TextEncoder().encode(JSON.stringify(freshCategories)).length} B`)
 
         if (existingRes && typeof existingRes === "object" && Array.isArray((existingRes as { menu?: unknown }).menu) && Array.isArray((existingRes as { categories?: unknown }).categories)) {
@@ -147,9 +138,7 @@ export const onRequestPost: PagesFunction = async (context) => {
             }),
           )
           const dirtyRows = dirtyRowsArrays.flat()
-          console.log(`[egress] dirty rows read: ${dirtyRows.length} rows, ${new TextEncoder().encode(JSON.stringify(dirtyRows)).length} B (should be ~19 KB per row, not 2.5 MB)`)
-          incrementalDirtyRows = dirtyRows
-          incrementalExistingForShards = existing
+          console.log(`[egress] dirty rows read: ${dirtyRows.length} rows, ${new TextEncoder().encode(JSON.stringify(dirtyRows)).length} B`)
 
           // Format dirty rows to payload items (reuse same mapping as formatMenuPayload)
           const dirtyPayload = formatMenuPayload(categories, dirtyRows, R2_PUBLIC_URL)
@@ -166,7 +155,6 @@ export const onRequestPost: PagesFunction = async (context) => {
             }
           }
 
-          // Also handle inserts where dirtyRows contains new ids not in dirtyIds list? (should be in list)
           for (const [id, item] of dirtyMap) {
             if (!dirtyIds.includes(id)) existingMap.set(id, item as unknown as Record<string, unknown>)
           }
@@ -199,14 +187,9 @@ export const onRequestPost: PagesFunction = async (context) => {
           }).then((response) => readJson<MenuRow[]>(response)),
         ])
         categories = cats
-        fullCategories = cats
-        fullRows = rows
         payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
-        console.log(`[egress] full categories ${cats.length} rows ${new TextEncoder().encode(JSON.stringify(cats)).length} B, full menu ${rows.length} rows ${new TextEncoder().encode(JSON.stringify(rows)).length} B (LIGHT ~90 KB, not 2.5 MB)`)
+        console.log(`[egress] full categories ${cats.length} rows ${new TextEncoder().encode(JSON.stringify(cats)).length} B, full menu ${rows.length} rows ${new TextEncoder().encode(JSON.stringify(rows)).length} B (LIGHT ~90 KB)`)
         console.log(`Sync: prepared ${payload.menu.length} items`)
-        // Clear incremental helpers to force full path for shards
-        incrementalDirtyRows = null
-        incrementalExistingForShards = null
       }
     } else {
       // Full publish (no dirtyIds or full pending) — light columns, R2 for images
@@ -219,8 +202,6 @@ export const onRequestPost: PagesFunction = async (context) => {
         }).then((response) => readJson<MenuRow[]>(response)),
       ])
       categories = cats
-      fullCategories = cats
-      fullRows = rows
       payload = formatMenuPayload(categories, rows, R2_PUBLIC_URL)
       console.log(`[egress] full categories ${cats.length} rows ${new TextEncoder().encode(JSON.stringify(cats)).length} B, full menu ${rows.length} rows ${new TextEncoder().encode(JSON.stringify(rows)).length} B (LIGHT ~90 KB)`)
       console.log(`Sync: prepared ${payload.menu.length} items`)
@@ -236,116 +217,7 @@ export const onRequestPost: PagesFunction = async (context) => {
       return json({ error: "Sync failed", status: menuJsonPut.status }, 500)
     }
 
-    // — Publish sharded artifacts: menu-meta.json + per-category images/<catId>-<hash>.bin
-    // Must not fail menu.json on split errors
-    // Fix 1: incremental no longer re-fetches full table (was ~2.5 MB). Build MenuRow[] from merged payload + dirty rows (free, R2 for images).
-    // Full path still reuses already-fetched LIGHT rows (no base64).
-    try {
-      let sCats: CategoryRow[]
-      let sRows: MenuRow[]
-      if (fullCategories && fullRows) {
-        // Reuse full fetch from menu.json phase — zero extra Supabase I/O/CPU (LIGHT, no base64)
-        sCats = fullCategories
-        sRows = fullRows
-      } else if (incrementalDirtyRows && incrementalExistingForShards) {
-        // Incremental: synthesize MenuRow[] from merged payload without Supabase full scan.
-        // R2 is canonical for images — builder fetches R2 (no base64 fallback, see menu-bundle.ts).
-        sCats = categories
-        const dirtyById = new Map(incrementalDirtyRows.map((r) => [r.id, r]))
-        const mergedMenuAny = payload.menu as unknown as Array<Record<string, unknown>>
-        sRows = mergedMenuAny.map((m) => {
-          const id = String((m as { id: string }).id)
-          const dirty = dirtyById.get(id)
-          if (dirty) return dirty
-          const anyM = m as unknown as { category?: unknown; category_id?: unknown; title?: unknown; description?: unknown; price?: unknown; image?: unknown; imageBase64?: unknown; tag?: unknown; modifiers?: unknown; notServedWindows?: unknown; not_served_windows?: unknown; isAvailable?: unknown; is_available?: unknown; unavailableDates?: unknown; unavailable_dates?: unknown; created_at?: unknown }
-          const title = (anyM.title as { en?: string; ar?: string } | undefined) ?? { en: "", ar: "" }
-          const descr = (anyM.description as { en?: string; ar?: string } | undefined) ?? { en: "", ar: "" }
-          const tag = anyM.tag as { en?: string; ar?: string } | undefined
-          const cat = String(anyM.category ?? anyM.category_id ?? "")
-          return {
-            id,
-            category: cat,
-            title_en: String(title.en ?? ""),
-            title_ar: String(title.ar ?? ""),
-            description_en: String(descr.en ?? ""),
-            description_ar: String(descr.ar ?? ""),
-            price: Number(anyM.price ?? 0),
-            image: typeof anyM.image === "string" ? anyM.image : null,
-            tag_en: tag?.en ?? null,
-            tag_ar: tag?.ar ?? null,
-            modifiers: Array.isArray(anyM.modifiers) ? anyM.modifiers : [],
-            not_served_windows: Array.isArray(anyM.notServedWindows) ? anyM.notServedWindows : Array.isArray(anyM.not_served_windows) ? anyM.not_served_windows : [],
-            is_available: (anyM.isAvailable ?? anyM.is_available) !== false,
-            unavailable_dates: (Array.isArray(anyM.unavailableDates) ? anyM.unavailableDates : Array.isArray(anyM.unavailable_dates) ? anyM.unavailable_dates : []) as string[],
-            created_at: typeof anyM.created_at === "string" ? anyM.created_at : new Date().toISOString(),
-          } as MenuRow
-        })
-        console.log(`Sync incremental shards: built ${sRows.length} rows from R2 (no Supabase full scan), dirty=${incrementalDirtyRows.length}`)
-      } else {
-        // Fallback (should not happen after incremental success, but keep for safety) — light columns, R2 for images
-        ;[sCats, sRows] = await Promise.all([
-          fetch(`${SUPABASE_URL}/rest/v1/categories?select=${CATEGORY_COLUMNS}&order=sort_order.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<CategoryRow[]>(r)),
-          fetch(`${SUPABASE_URL}/rest/v1/menu?select=${MENU_COLUMNS_LIGHT}&order=created_at.asc&order=id.asc&limit=1000`, { headers: supabaseHeaders }).then((r) => readJson<MenuRow[]>(r)),
-        ])
-      }
-      const { shards, index, stats } = await buildShardedBundle(sCats, sRows, R2_PUBLIC_URL, env)
-      // Log shard stats for monitoring
-      console.log(`Shard stats: base64Hit=${stats.base64Hit} fetchHit=${stats.fetchHit} miss=${stats.miss}`)
-      if (stats.miss > 0) console.warn(`[shard] ${stats.miss} items published as placeholder (miss) — check image sources`)
-
-      // Compute per-shard hash and final filenames images/<catId>-<hash8>.bin
-      const finalShards: Record<string, string> = {}
-      for (const [catId, bytes] of Object.entries(shards)) {
-        const arrayBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-        const hashBuf = await crypto.subtle.digest("SHA-256", arrayBuf)
-        const hash = [...new Uint8Array(hashBuf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 8)
-        const filename = `images/${catId}-${hash}.bin`
-        finalShards[catId] = filename
-      }
-
-      // CRITICAL FIX: Upload all binary image shards to R2 FIRST and verify every shard succeeds BEFORE writing menu-meta.json!
-      // Explicitly wrap each upload in try/catch so errors surface with category & filename context.
-      const shardEntries = Object.entries(shards)
-      await Promise.all(
-        shardEntries.map(async ([catId, bytes]) => {
-          const filename = finalShards[catId]
-          try {
-            const res = await r2Put(env, filename, bytes, {
-              contentType: "application/octet-stream",
-              cacheControl: SHARD_CACHE_CONTROL,
-            })
-            if (!res.ok) {
-              throw new Error(`R2 upload failed for shard '${filename}' (${catId}): ${res.error || `HTTP ${res.status}`}`)
-            }
-            console.log(`[shard] successfully uploaded ${filename} (${bytes.length} bytes)`)
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err)
-            console.error("[export-menu] shard upload failed:", msg)
-            throw new Error("shard upload failed")
-          }
-        }),
-      )
-
-      // Only after all shards have successfully uploaded, update and publish menu-meta.json pointing to them
-      const finalIndex = { ...index, shards: finalShards }
-      const finalMetaJson = JSON.stringify(finalIndex)
-      const metaBytes = new TextEncoder().encode(finalMetaJson)
-      const metaUpload = await r2Put(env, "menu-meta.json", metaBytes, {
-        contentType: "application/json",
-        cacheControl: MENU_CACHE_CONTROL,
-      })
-      if (!metaUpload.ok) {
-        console.error("[export-menu] meta upload failed:", metaUpload.status, metaUpload.error)
-        throw new Error("meta upload failed")
-      }
-
-      console.log(`Sync complete: ${payload.menu.length} items, ${Object.keys(finalShards).length} shards uploaded`)
-    } catch (e) {
-      // Full diagnostics stay in the worker logs; the client only gets a clean,
-      // actionable message (no bucket names, S3/R2 XML, or Supabase bodies).
-      console.error("Publish step failed:", e instanceof Error ? e.message : String(e))
-      return json({ error: "Publish failed while storing the menu. Please try again." }, 500)
-    }
+    console.log(`Sync complete: ${payload.menu.length} items published to menu.json`)
 
     return json({
       ok: true,

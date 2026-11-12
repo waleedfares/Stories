@@ -5,7 +5,7 @@ import { useLang } from "../lang-context"
 import { kitchenStrings } from "../kitchen-i18n"
 import { deleteCategory, deleteMenuItem, fetchMenu, insertCategory, insertMenuItem, updateMenuItem, updateMenuItemAuto, buildPublicImageUrl, queryKeys, publishMenuJson, publishMenuJsonForIds, isMenuDirty, markMenuDirtyForId } from "../lib/supabase"
 import { useQueryClient } from "@tanstack/react-query"
-import { deleteStorageObject, uploadMenuItemImage } from "../lib/upload"
+import { deleteStorageObject, extractBucketPath, uploadMenuItemImage } from "../lib/upload"
 import { blobToDataUrl, compressImageToBudget } from "../lib/images"
 import { logError } from "../lib/logger"
 import type {
@@ -289,26 +289,11 @@ interface ItemForm {
 }
 
 /**
- * Extracts relative storage path from a full Supabase public URL.
- * e.g., "https://.../menu-images/dishes/abc.webp" → "dishes/abc.webp"
+ * Extracts relative R2 object key from a full R2/CDN public URL or relative path.
+ * e.g., "https://.../dishes/abc-123.webp" → "dishes/abc-123.webp"
  */
 function extractStoragePath(url: string): string {
-  const r2Marker = `${import.meta.env.VITE_R2_PUBLIC_URL?.replace(/\/+$/, "") || ""}/`
-  const pagesMarker = "https://stories-7rn.pages.dev/storage/v1/object/public/menu-images/"
-  const supabaseMarker = "/storage/v1/object/public/menu-images/"
-
-  if (!/^https?:\/\//i.test(url)) return url
-
-  const r2Idx = r2Marker ? url.indexOf(r2Marker) : -1
-  if (r2Idx !== -1) return url.slice(r2Idx + r2Marker.length)
-
-  const pagesIdx = url.indexOf(pagesMarker)
-  if (pagesIdx !== -1) return url.slice(pagesIdx + pagesMarker.length)
-
-  const sbIdx = url.indexOf(supabaseMarker)
-  if (sbIdx !== -1) return url.slice(sbIdx + supabaseMarker.length)
-
-  return url
+  return extractBucketPath(url) ?? url
 }
 
 /* ── Section Header ── */

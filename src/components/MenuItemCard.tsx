@@ -37,31 +37,24 @@ export default function MenuItemCard({
       className="animate-menu-card-enter group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-gold/15 bg-surface/60 text-start transition-colors active:scale-[0.98]"
     >
       {(() => {
-        const imageUrl = (item as unknown as { imageUrl?: string }).imageUrl
-        const imageLength = (item as unknown as { imageLength?: number }).imageLength
-        const expectsImage = (typeof imageLength === "number" ? imageLength > 0 : false) || !!imageUrl || !!item.imageBase64 || !!item.image
-        // While imageUrl is undefined but expects an image, display gold shimmer (per spec)
-        if (!imageUrl && expectsImage) {
+        const rawSrc = item.imageBase64 ?? (item.image ? buildPublicImageUrl(item.image) : undefined)
+        if (rawSrc) {
           return (
-            <div className="aspect-square w-full animate-pulse bg-surface-2 bg-gradient-to-br from-gold/20 via-gold/5 to-surface-2" aria-label="Loading image" />
-          )
-        }
-        if (imageUrl ?? item.imageBase64 ?? item.image) {
-          const src = imageUrl ?? item.imageBase64 ?? buildPublicImageUrl(item.image!)
-          return (
-            <img
-              src={src}
-              alt={item.title.en}
-              loading="lazy"
-              decoding="async"
-              className={
-                "menu-card-img aspect-square w-full object-cover transition-opacity duration-300 group-hover:scale-[1.04] " +
-                (reason ? "opacity-50" : "opacity-0 animate-[fadeIn_300ms_forwards]")
-              }
-              onLoad={(e) => {
-                ;(e.currentTarget as HTMLImageElement).style.opacity = "1"
-              }}
-            />
+            <div className="relative aspect-square w-full overflow-hidden bg-surface-2 bg-gradient-to-br from-gold/20 via-gold/5 to-surface-2">
+              <img
+                src={rawSrc}
+                alt={item.title.en}
+                loading="lazy"
+                decoding="async"
+                className={
+                  "menu-card-img h-full w-full object-cover transition-opacity duration-300 group-hover:scale-[1.04] " +
+                  (reason ? "opacity-50" : "opacity-0")
+                }
+                onLoad={(e) => {
+                  ; (e.currentTarget as HTMLImageElement).style.opacity = reason ? "0.5" : "1"
+                }}
+              />
+            </div>
           )
         }
         return (
