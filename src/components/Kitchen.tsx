@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { AlertTriangle, ChefHat, Languages, Lock, SlidersHorizontal, Volume2, WifiOff } from "lucide-react"
+import { AlertTriangle, ChefHat, Languages, Lock, SlidersHorizontal, WifiOff } from "lucide-react"
 import type { Lang } from "../types"
 import { LangContext } from "../lang-context"
 import { supabase, verifyKitchenPin, fetchKitchenOrders, fetchKitchenQueueVersion } from "../lib/supabase"
@@ -91,7 +91,6 @@ export default function Kitchen() {
   const [pinError, setPinError] = useState(false)
   const [unlocking, setUnlocking] = useState(false)
   const [orders, setOrders] = useState<KitchenOrder[]>([])
-  const [newOrderIds, setNewOrderIds] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
   const [syncError, setSyncError] = useState(false)
   const [now, setNow] = useState(Date.now())
@@ -158,17 +157,14 @@ export default function Kitchen() {
     setDisplayLimit(30)
     setHasMore(false)
     setOrders([])
-    setNewOrderIds(new Set())
     setLoading(true)
     setSyncError(false)
     setChannelError(false)
 
     function alertForNewOrders(rows: KitchenOrder[]) {
-      const newIds = rows.filter((row) => !seenIds.has(row.id)).map((row) => row.id)
+      const hasNewOrders = rows.some((row) => !seenIds.has(row.id))
       rows.forEach((row) => seenIds.add(row.id))
-      if (newIds.length === 0) return
-      setNewOrderIds((previous) => new Set([...previous, ...newIds]))
-      playNewOrderChime()
+      if (hasNewOrders) playNewOrderChime()
     }
 
     function showOrders(rows: KitchenOrder[], limit: number) {
@@ -383,7 +379,12 @@ export default function Kitchen() {
 
   return (
     <LangContext.Provider value={{ lang, dir, toggle: () => setLang((l) => (l === "ar" ? "en" : "ar")) }}>
-      <div dir={dir} className="kitchen-ui min-h-screen font-sans text-foreground">
+      <div
+        dir={dir}
+        className="kitchen-ui min-h-screen font-sans text-foreground"
+        onPointerDownCapture={ensureAudio}
+        onKeyDownCapture={ensureAudio}
+      >
         <header className="kitchen-header sticky top-0 z-40">
           <div className="relative mx-auto h-16 max-w-[1680px] px-4 sm:px-6 lg:px-8">
             <div className="absolute right-4 top-1/2 flex -translate-y-1/2 items-center rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-1.5 text-center sm:right-6 lg:right-8">
@@ -405,15 +406,6 @@ export default function Kitchen() {
             </div>
 
             <div className="absolute left-4 top-1/2 flex -translate-y-1/2 items-center gap-2 sm:left-6 lg:left-8">
-              <button
-                type="button"
-                onClick={playNewOrderChime}
-                className="kitchen-icon-button"
-                aria-label={t("testOrderSound")}
-                title={t("testOrderSound")}
-              >
-                <Volume2 aria-hidden="true" className="h-4 w-4" />
-              </button>
               <button
                 type="button"
                 onClick={() => setView((current) => (current === "admin" ? "orders" : "admin"))}
@@ -523,7 +515,7 @@ export default function Kitchen() {
                         )
                       }
                       lastDate = dateKey
-                       const isNew = newOrderIds.has(o.id)
+                      const isNew = now - date.getTime() < 15_000
                       items.push(
                         <li key={o.id} className="min-w-0 list-none">
                           <article
@@ -549,21 +541,6 @@ export default function Kitchen() {
                                 >
                                   {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                                 </time>
-                                 {isNew && (
-                                   <button
-                                     type="button"
-                                     onClick={() => setNewOrderIds((previous) => {
-                                       const next = new Set(previous)
-                                       next.delete(o.id)
-                                       return next
-                                     })}
-                                     aria-label={t("acknowledgeOrder")}
-                                     title={t("acknowledgeOrder")}
-                                     className="mt-1.5 rounded-md bg-gold/15 px-2 py-1 text-xs font-bold text-gold"
-                                   >
-                                     {t("newOrder")}
-                                   </button>
-                                 )}
                               </div>
                             </div>
 
