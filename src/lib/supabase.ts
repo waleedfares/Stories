@@ -54,7 +54,7 @@ const R2_PUBLIC_URL = (import.meta.env.VITE_R2_PUBLIC_URL || "").replace(/\/+$/,
 // ── DEV egress logger (Fix verification) ──
 // Logs Supabase response byte size when import.meta.env.DEV is true.
 // Usage: logEgress(label, data) after each RPC/rest read. Accumulates in globalThis for manual test.
-// Covers: resolve_table_token, submit_order_secure, fetchMenu(true) (categories+menu), fetch_kitchen_orders, get_checkout_dashboard/get_tables_summary, export-menu stages.
+// Covers: resolve_table_token, checkout submission, fetchMenu(true), kitchen and checkout reads, and menu exports.
 // fetchMenuItemImageBase64 removed after Fix 2 — logger would show 0 if called.
 if (import.meta.env.DEV) {
   ;(globalThis as unknown as { __supabaseEgressTotal?: { raw: number; gz: number; calls: number } }).__supabaseEgressTotal ??= { raw: 0, gz: 0, calls: 0 }
@@ -1044,35 +1044,41 @@ export function buildOrderPayload(args: {
 }
 
 /**
- * Places an order through the submit_order_secure RPC, which requires a valid
- * table token and derives the table_number server-side, so the public anon key
- * alone can never insert orders. There is no demo/offline fallback.
+ * Places an order or returns the previously placed order for the same checkout ID.
+ * The RPC validates the table token and derives the table number server-side.
  */
 export async function submitOrder(
   payload: OrderPayload,
   token: string,
+  checkoutId: string,
 ): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) {
     return { ok: false, error: GENERIC_ERROR }
   }
 
-  const { data, error } = await supabase.rpc("submit_order_secure", {
-    p_token: token,
-    p_customer_name: payload.customer_name,
-    p_notes: payload.notes,
-    p_items: payload.items,
-    p_local_date: payload.local_date,
-    p_local_time: payload.local_time,
-  })
-  if (import.meta.env.DEV) logEgress("rpc:submit_order_secure", data ?? { ok: !error }, `items=${payload.items.length}`)
-  if (error) {
-    logError(error, "submit_order_secure")
-    // Only allow-listed business errors (e.g. "Invalid table token", "Maximum
-    // 50 items per order") pass through; Postgres/RLS/network details are
-    // masked so they can never reach the customer UI.
-    return { ok: false, error: sanitizeOrderError(error.message) }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 20_000)
+  try {
+    const { data, error } = await supabase.rpc("submit_order_with_checkout_id", {
+      p_token: token,
+      p_checkout_id: checkoutId,
+      p_customer_name: payload.customer_name,
+      p_notes: payload.notes,
+      p_items: payload.items,
+      p_local_date: payload.local_date,
+      p_local_time: payload.local_time,
+    }).abortSignal(controller.signal)
+    if (import.meta.env.DEV) logEgress("rpc:submit_order_with_checkout_id", data ?? { ok: !error }, `items=${payload.items.length}`)
+    if (error) {
+      logError(error, "submit_order_with_checkout_id")
+      return { ok: false, error: sanitizeOrderError(error.message) }
+    }
+    return typeof data === "string" && data.length > 0
+      ? { ok: true }
+      : { ok: false, error: GENERIC_ERROR }
+  } finally {
+    clearTimeout(timeout)
   }
-  return { ok: true }
 }
 
 /**

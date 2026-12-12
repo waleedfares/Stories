@@ -1,6 +1,25 @@
 import { create } from "zustand"
 import type { CartLine, MenuItem, SelectedModifier } from "../types"
 
+const CHECKOUT_IDS_KEY = "stories-checkout-ids"
+const CHECKOUT_RETRY_MS = 2 * 60 * 60 * 1000
+
+interface CheckoutAttempt {
+  id: string
+  expiresAt: number
+}
+
+function readCheckoutIds(): Record<string, CheckoutAttempt> {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CHECKOUT_IDS_KEY) ?? "{}") as Record<string, CheckoutAttempt>
+    return Object.fromEntries(Object.entries(saved).filter(([, attempt]) =>
+      typeof attempt?.id === "string" && attempt.expiresAt > Date.now(),
+    ))
+  } catch {
+    return {}
+  }
+}
+
 // One-time cleanup: remove legacy persisted cart from localStorage (Option A: pure memory).
 // The cart is now in-memory only; old key would otherwise linger as orphaned data.
 try {
@@ -27,10 +46,14 @@ function unitPrice(basePrice: number, modifiers: SelectedModifier[]): number {
 
 interface CartState {
   lines: CartLine[]
+  notes: string
+  checkoutIds: Record<string, CheckoutAttempt>
   addItem: (item: MenuItem, modifiers: SelectedModifier[], quantity?: number) => void
   increment: (lineId: string) => void
   decrement: (lineId: string) => void
   removeLine: (lineId: string) => void
+  setNotes: (notes: string) => void
+  checkoutIdFor: (key: string) => Promise<string>
   clear: () => void
   count: () => number
   total: () => number
@@ -38,6 +61,8 @@ interface CartState {
 
 export const useCart = create<CartState>()((set, get) => ({
   lines: [],
+  notes: "",
+  checkoutIds: readCheckoutIds(),
 
   addItem: (item, modifiers, quantity = 1) => {
     const lineId = makeLineId(item.id, modifiers)
@@ -79,7 +104,37 @@ export const useCart = create<CartState>()((set, get) => ({
 
   removeLine: (lineId) => set((state) => ({ lines: state.lines.filter((l) => l.lineId !== lineId) })),
 
-  clear: () => set({ lines: [] }),
+  setNotes: (notes) => set({ notes }),
+
+  checkoutIdFor: async (key) => {
+    // Persist only a fingerprint and UUID so a rebuilt cart can be retried after a reload.
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
+    const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
+    const existing = get().checkoutIds[fingerprint]
+    if (existing?.expiresAt > Date.now()) return existing.id
+
+    const id = crypto.randomUUID()
+    const checkoutIds = {
+      ...get().checkoutIds,
+      [fingerprint]: { id, expiresAt: Date.now() + CHECKOUT_RETRY_MS },
+    }
+    set({ checkoutIds })
+    try {
+      sessionStorage.setItem(CHECKOUT_IDS_KEY, JSON.stringify(checkoutIds))
+    } catch {
+      // In-memory retries still work when browser storage is unavailable.
+    }
+    return id
+  },
+
+  clear: () => {
+    set({ lines: [], notes: "", checkoutIds: {} })
+    try {
+      sessionStorage.removeItem(CHECKOUT_IDS_KEY)
+    } catch {
+      // The current cart is still cleared when browser storage is unavailable.
+    }
+  },
 
   count: () => get().lines.reduce((sum, l) => sum + l.quantity, 0),
 

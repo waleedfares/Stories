@@ -18,7 +18,7 @@ export default function CartSheet({
   onClose: () => void
 }) {
   const { lang, dir } = useLang()
-  const { lines, increment, decrement, removeLine, clear } = useCart()
+  const { lines, notes, setNotes, increment, decrement, removeLine, checkoutIdFor, clear } = useCart()
   const total = useCart((s) => s.total())
 
   const [name, setName] = useState(() => {
@@ -29,17 +29,14 @@ export default function CartSheet({
     }
   })
   const [nameError, setNameError] = useState(false)
-  const [notes, setNotes] = useState("")
   const [submitting, setSubmitting] = useState(false)
-  // Synchronous guard: the `submitting` state is async, so two clicks in the
-  // same tick could both reach submitOrder before the button re-renders. The
-  // ref closes that race so a slow connection can never submit a duplicate.
+  // Guard the interval before the disabled button renders.
   const submittingRef = useRef(false)
   const [placed, setPlaced] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
 
   async function handleSubmit() {
-    if (submittingRef.current) return
+    if (!canOrder || submittingRef.current) return
     if (!name.trim()) {
       setNameError(true)
       return
@@ -50,7 +47,11 @@ export default function CartSheet({
 
     try {
       const payload = buildOrderPayload({ tableNumber, customerName: name, notes, lines })
-      const res = await submitOrder(payload, token)
+      const contents = lines
+        .map(({ lineId, quantity }) => [lineId, quantity] as const)
+        .sort(([left], [right]) => left.localeCompare(right))
+      const checkoutId = await checkoutIdFor(JSON.stringify([token, payload.customer_name, payload.notes, contents]))
+      const res = await submitOrder(payload, token, checkoutId)
 
       if (res.ok) {
         setPlaced(true)
@@ -68,7 +69,7 @@ export default function CartSheet({
         setServerError(strings.orderErrors[code][lang])
       } else {
         if (!isNetworkError(e)) console.error("[cart] submit failed", e)
-        setServerError(strings.orderNetwork[lang])
+        setServerError(strings.orderFailed[lang])
       }
     } finally {
       submittingRef.current = false
@@ -82,6 +83,7 @@ export default function CartSheet({
         type="button"
         aria-label="Close"
         onClick={onClose}
+        disabled={submitting}
         className="animate-fade absolute inset-0 bg-black/70"
       />
 
@@ -95,6 +97,7 @@ export default function CartSheet({
           <button
             type="button"
             onClick={onClose}
+          disabled={submitting}
             aria-label="Close"
             className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 text-muted"
           >
@@ -164,6 +167,7 @@ export default function CartSheet({
                       <button
                         type="button"
                         onClick={() => removeLine(l.lineId)}
+                        disabled={submitting}
                         aria-label="Remove item"
                         className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted active:bg-surface"
                       >
@@ -176,6 +180,7 @@ export default function CartSheet({
                         <button
                           type="button"
                           onClick={() => decrement(l.lineId)}
+                          disabled={submitting}
                           aria-label="Decrease"
                           className="grid h-7 w-7 place-items-center rounded-full text-foreground active:bg-surface-2"
                         >
@@ -187,6 +192,7 @@ export default function CartSheet({
                         <button
                           type="button"
                           onClick={() => increment(l.lineId)}
+                          disabled={submitting}
                           aria-label="Increase"
                           className="grid h-7 w-7 place-items-center rounded-full text-foreground active:bg-surface-2"
                         >
@@ -211,6 +217,7 @@ export default function CartSheet({
               <input
                 type="text"
                 value={name}
+                disabled={submitting}
                 onChange={(e) => {
                   setName(e.target.value)
                   try {
@@ -234,6 +241,7 @@ export default function CartSheet({
               </label>
               <textarea
                 value={notes}
+                disabled={submitting}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder={strings.notesPlaceholder[lang]}
                 rows={2}

@@ -21,12 +21,8 @@ export const strings = {
     ar: "لم نتمكن من التحقق من طاولتك. يرجى التحقق من اتصالك والمحاولة مرة أخرى، أو إعادة مسح رمز QR على طاولتك.",
   },
   orderFailed: {
-    en: "We couldn't place your order. Please check your connection and try again.",
-    ar: "لم نتمكن من إرسال طلبك. يرجى التحقق من اتصالك والمحاولة مرة أخرى.",
-  },
-  orderNetwork: {
-    en: "Network error. Your order was not sent — please check your connection and try again.",
-    ar: "خطأ في الشبكة. لم يتم إرسال طلبك — يرجى التحقق من اتصالك والمحاولة مرة أخرى.",
+    en: "We couldn't confirm your order. Check your connection and retry with the same order details.",
+    ar: "لم نتمكن من تأكيد طلبك. تحقق من اتصالك وأعد المحاولة بنفس تفاصيل الطلب.",
   },
   orderErrors: {
     invalidTableToken: {
