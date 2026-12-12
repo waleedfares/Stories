@@ -40,7 +40,7 @@ export default function MenuItemCard({
         const rawSrc = item.imageBase64 ?? (item.image ? buildPublicImageUrl(item.image) : undefined)
         if (rawSrc) {
           return (
-            <div className="relative aspect-square w-full overflow-hidden bg-surface-2 bg-gradient-to-br from-gold/20 via-gold/5 to-surface-2">
+            <div className="relative aspect-square w-full overflow-hidden bg-bg">
               <img
                 src={rawSrc}
                 alt={item.title.en}

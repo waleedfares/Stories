@@ -90,7 +90,7 @@ export default function MenuItemSheet({
       <div className="animate-sheet relative flex max-h-[90vh] w-full max-w-md mx-auto flex-col overflow-hidden rounded-t-3xl border-t border-border bg-surface">
         {/* Image header */}
         {(item.imageBase64 ?? item.image) && (
-          <div className="relative w-full shrink-0 aspect-[4/3] overflow-hidden bg-zinc-900">
+          <div className="relative w-full shrink-0 aspect-[4/3] overflow-hidden bg-bg">
             <img src={item.imageBase64 ?? buildPublicImageUrl(item.image!)} alt={item.title.en} loading="lazy" decoding="async" className="modal-item-img h-full w-full object-cover object-center" />
             <button
               type="button"
