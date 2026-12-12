@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { AlertTriangle, ChefHat, Languages, Lock, SlidersHorizontal, WifiOff } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { AlertTriangle, ChefHat, Languages, Lock, SlidersHorizontal, Volume2, WifiOff } from "lucide-react"
 import type { Lang } from "../types"
 import { LangContext } from "../lang-context"
-import { supabase, verifyKitchenPin, fetchKitchenOrders } from "../lib/supabase"
+import { supabase, verifyKitchenPin, fetchKitchenOrders, fetchKitchenQueueVersion } from "../lib/supabase"
 import { kitchenStrings } from "../kitchen-i18n"
 import MenuEditor from "./MenuEditor"
 
@@ -15,7 +15,7 @@ function ensureAudio(): AudioContext | null {
       if (!Ctor) return null
       audioCtx = new Ctor()
     }
-    if (audioCtx.state === "suspended") void audioCtx.resume()
+    if (audioCtx.state === "suspended") void audioCtx.resume().catch(() => {})
     return audioCtx
   } catch {
     return null
@@ -91,14 +91,12 @@ export default function Kitchen() {
   const [pinError, setPinError] = useState(false)
   const [unlocking, setUnlocking] = useState(false)
   const [orders, setOrders] = useState<KitchenOrder[]>([])
+  const [newOrderIds, setNewOrderIds] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [syncError, setSyncError] = useState(false)
   const [now, setNow] = useState(Date.now())
   const [view, setView] = useState<"orders" | "admin">("orders")
   const [channelError, setChannelError] = useState(false)
-  const channelRef = { current: null as any }
-  // Fix 5: track last realtime event for health-gated fallback (see fallback effect below)
-  const lastRealtimeEventRef = useRef<number>(Date.now())
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -115,10 +113,10 @@ export default function Kitchen() {
 
   async function unlock() {
     setUnlocking(true)
+    ensureAudio()
     try {
       const ok = await verifyKitchenPin(pin.trim())
       if (ok) {
-        ensureAudio()
         sessionStorage.setItem("kitchenAuthed", "1")
         sessionStorage.setItem("kitchenPin", pin.trim())
         setAuthed(true)
@@ -133,153 +131,172 @@ export default function Kitchen() {
     }
   }
 
-  // Phase 4 & 5: kitchen optimization — keep items (cooks need them immediately),
-  // prune to displayed columns (drops payment_method), limit 30 newest-first,
-  // with pagination guard so active orders never silently hidden.
-  const KITCHEN_PAGE_SIZE = 30
-  const [displayLimit, setDisplayLimit] = useState(KITCHEN_PAGE_SIZE)
+  const displayLimitRef = useRef(30)
+  const refreshQueueRef = useRef<(() => void) | null>(null)
+  const [displayLimit, setDisplayLimit] = useState(30)
   const [hasMore, setHasMore] = useState(false)
-  const displayLimitRef = { current: displayLimit } as { current: number }
-  displayLimitRef.current = displayLimit
-
-  const load = useCallback(async (limit = KITCHEN_PAGE_SIZE) => {
-    try {
-      const data = await fetchKitchenOrders(limit)
-      setOrders((data ?? []) as KitchenOrder[])
-      setHasMore((data ?? []).length >= limit && limit < 100)
-      setError(null)
-    } catch (e) {
-      // Raw Postgres/network details never reach staff — actionable copy only.
-      console.error("[kitchen] load failed", e)
-      setError(t("loadFailedGeneric"))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
 
   useEffect(() => {
     const client = supabase
     if (!authed || !client) return
-    load(displayLimit)
 
-    const pendingRowsRef = { current: [] as KitchenOrder[] }
-    const flushTimerRef = { current: null as ReturnType<typeof setTimeout> | null }
+    let active = true
+    let connected = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let flushTimer: ReturnType<typeof setTimeout> | undefined
+    let request: AbortController | undefined
+    let checkAgain = false
+    let appliedVersion: string | null = null
+    let loadedLimit = 0
+    let realtimeChanges = 0
+    let currentOrders: KitchenOrder[] = []
+    let initialOrderTime: number | undefined
+    const seenIds = new Set<string>()
+    const pendingChanges = new Map<string, KitchenOrder>()
 
-    const flush = () => {
-      flushTimerRef.current = null
-      if (pendingRowsRef.current.length === 0) return
-      const rows = pendingRowsRef.current
-      pendingRowsRef.current = []
-      const limit = displayLimitRef.current
-      setOrders((prev) => {
-        const seen = new Set(prev.map((o) => o.id))
-        const fresh = rows.filter((r) => !seen.has(r.id))
-        const merged = [...fresh, ...prev].slice(0, limit)
-        if (merged.length >= limit && limit < 100) setHasMore(true)
-        return merged
-      })
+    displayLimitRef.current = 30
+    setDisplayLimit(30)
+    setHasMore(false)
+    setOrders([])
+    setNewOrderIds(new Set())
+    setLoading(true)
+    setSyncError(false)
+    setChannelError(false)
+
+    function alertForNewOrders(rows: KitchenOrder[]) {
+      const newIds = rows.filter((row) => !seenIds.has(row.id)).map((row) => row.id)
+      rows.forEach((row) => seenIds.add(row.id))
+      if (newIds.length === 0) return
+      setNewOrderIds((previous) => new Set([...previous, ...newIds]))
       playNewOrderChime()
     }
 
-    const schedule = () => {
-      if (flushTimerRef.current) return
-      flushTimerRef.current = setTimeout(flush, 300)
+    function showOrders(rows: KitchenOrder[], limit: number) {
+      currentOrders = rows
+      setOrders(rows)
+      setHasMore(rows.length >= limit && limit < 100)
     }
 
-    // Batch INSERT bursts via pendingRowsRef + 300ms flush; UPDATEs also filtered server-side
-    const pendingUpdateRef = { current: [] as KitchenOrder[] }
-    const flushUpdate = () => {
-      if (pendingUpdateRef.current.length === 0) return
-      const rows = pendingUpdateRef.current
-      pendingUpdateRef.current = []
-      const toRemove = new Set(rows.filter((r) => r.paid).map((r) => r.id))
-      const toUpsert = new Map(rows.filter((r) => !r.paid).map((r) => [r.id, r] as const))
-      setOrders((prev) => {
-        let next = prev.filter((o) => !toRemove.has(o.id))
-        next = next.map((o) => (toUpsert.has(o.id) ? (toUpsert.get(o.id) as KitchenOrder) : o))
-        return next
-      })
+    function flushChanges() {
+      flushTimer = undefined
+      const rows = new Map(currentOrders.map((row) => [row.id, row]))
+      for (const [id, row] of pendingChanges) {
+        if (row.paid) rows.delete(id)
+        else rows.set(id, row)
+      }
+      pendingChanges.clear()
+
+      const limit = displayLimitRef.current
+      const next = [...rows.values()]
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id))
+        .slice(0, limit)
+      alertForNewOrders(next)
+      showOrders(next, limit)
     }
-    const scheduleUpdate = () => {
-      if ((flushUpdate as any)._timer) return
-      ;(flushUpdate as any)._timer = setTimeout(() => {
-        ;(flushUpdate as any)._timer = null
-        flushUpdate()
-      }, 300)
+
+    function receiveOrder(row: KitchenOrder) {
+      realtimeChanges++
+      pendingChanges.set(row.id, row)
+      flushTimer ??= setTimeout(flushChanges, 300)
     }
+
+    function scheduleCheck(delay: number) {
+      clearTimeout(timer)
+      if (document.visibilityState === "visible") timer = setTimeout(checkQueue, delay)
+    }
+
+    async function checkQueue() {
+      if (!active || document.visibilityState !== "visible") return
+      if (request) {
+        checkAgain = true
+        return
+      }
+
+      const controller = new AbortController()
+      request = controller
+      const timeout = setTimeout(() => controller.abort(), 8_000)
+      const limit = displayLimitRef.current
+      try {
+        const version = await fetchKitchenQueueVersion(limit, controller.signal).catch((error) => {
+          // A missing version endpoint must not block opening the queue or loading more.
+          if (loadedLimit !== limit && !controller.signal.aborted) return null
+          throw error
+        })
+        if (!active) return
+
+        if (version !== appliedVersion || loadedLimit !== limit) {
+          const changesBeforeLoad = realtimeChanges
+          const rows = (await fetchKitchenOrders(limit, controller.signal)) as KitchenOrder[]
+          if (!active) return
+          // Keep the version pending if a concurrent Realtime update could make
+          // this snapshot older than the queue on screen.
+          if (changesBeforeLoad === realtimeChanges && pendingChanges.size === 0) {
+            if (initialOrderTime === undefined) {
+              initialOrderTime = rows.length ? Date.parse(rows[0].created_at) : -Infinity
+              rows.forEach((row) => seenIds.add(row.id))
+            } else {
+              const firstOrderTime = initialOrderTime
+              alertForNewOrders(rows.filter((row) => Date.parse(row.created_at) >= firstOrderTime))
+              rows.forEach((row) => seenIds.add(row.id))
+            }
+            showOrders(rows, limit)
+            appliedVersion = version
+            loadedLimit = limit
+          }
+        }
+        setSyncError(version === null)
+      } catch {
+        if (active) setSyncError(true)
+      } finally {
+        clearTimeout(timeout)
+        request = undefined
+        if (active) {
+          setLoading(false)
+          scheduleCheck(checkAgain ? 0 : connected ? 30_000 : 10_000)
+        }
+        checkAgain = false
+      }
+    }
+
+    const checkNow = () => scheduleCheck(0)
+    const markOffline = () => setSyncError(true)
     const channel = client
       .channel("kitchen-orders")
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "orders", filter: "paid=eq.false" },
-        (payload) => {
-          lastRealtimeEventRef.current = Date.now()
-          pendingRowsRef.current.push(payload.new as KitchenOrder)
-          schedule()
-        },
+        (payload) => receiveOrder(payload.new as KitchenOrder),
       )
       .on(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "orders", filter: "paid=eq.true" },
-        (payload) => {
-          // Paid toggles only (filter server-side cuts ~95% unrelated UPDATE payloads)
-          lastRealtimeEventRef.current = Date.now()
-          pendingUpdateRef.current.push(payload.new as KitchenOrder)
-          scheduleUpdate()
-        },
-      )
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "orders", filter: "paid=eq.false" },
-        (payload) => {
-          // Note edits while still unpaid (e.g., customer_name fix) - rare but needed
-          lastRealtimeEventRef.current = Date.now()
-          pendingUpdateRef.current.push(payload.new as KitchenOrder)
-          scheduleUpdate()
-        },
+        { event: "UPDATE", schema: "public", table: "orders" },
+        (payload) => receiveOrder(payload.new as KitchenOrder),
       )
       .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          setChannelError(false)
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setChannelError(true)
-        }
+        if (!active) return
+        connected = status === "SUBSCRIBED"
+        setChannelError(!connected)
+        checkNow()
       })
 
-    channelRef.current = channel
+    refreshQueueRef.current = checkNow
+    window.addEventListener("online", checkNow)
+    window.addEventListener("offline", markOffline)
+    document.addEventListener("visibilitychange", checkNow)
+    checkNow()
 
     return () => {
-      client.removeChannel(channel)
-      channelRef.current = null
-      if (flushTimerRef.current) clearTimeout(flushTimerRef.current)
-      if ((flushUpdate as any)._timer) clearTimeout((flushUpdate as any)._timer)
+      active = false
+      refreshQueueRef.current = null
+      request?.abort()
+      clearTimeout(timer)
+      clearTimeout(flushTimer)
+      void client.removeChannel(channel)
+      window.removeEventListener("online", checkNow)
+      window.removeEventListener("offline", markOffline)
+      document.removeEventListener("visibilitychange", checkNow)
     }
-  }, [authed, load])
-
-  // Fix 5: health-gated fallback — 10 min interval (was 5 min), skips poll if realtime recently fired (mirrors Checkout)
-  useEffect(() => {
-    if (!authed) return
-    const resyncTimeoutRef = { current: null as ReturnType<typeof setTimeout> | null }
-    const resync = () => {
-      if (resyncTimeoutRef.current) clearTimeout(resyncTimeoutRef.current)
-      const jitter = Math.random() * 3000
-      resyncTimeoutRef.current = setTimeout(() => load(displayLimitRef.current), 5000 + jitter)
-    }
-    const onVisible = () => { if (document.visibilityState === "visible") resync() }
-    window.addEventListener("online", resync)
-    document.addEventListener("visibilitychange", onVisible)
-    const fallbackId = setInterval(() => {
-      // Gate on realtime health: if we saw an event in last 10 min, skip (saves ~4 MB/day)
-      if (Date.now() - lastRealtimeEventRef.current < 600_000) return
-      load(displayLimitRef.current)
-    }, 600_000)
-    return () => {
-      window.removeEventListener("online", resync)
-      document.removeEventListener("visibilitychange", onVisible)
-      clearInterval(fallbackId)
-      if (resyncTimeoutRef.current) clearTimeout(resyncTimeoutRef.current)
-    }
-  }, [authed, load])
+  }, [authed])
 
   if (!authed) {
     return (
@@ -390,6 +407,15 @@ export default function Kitchen() {
             <div className="absolute left-4 top-1/2 flex -translate-y-1/2 items-center gap-2 sm:left-6 lg:left-8">
               <button
                 type="button"
+                onClick={playNewOrderChime}
+                className="kitchen-icon-button"
+                aria-label={t("testOrderSound")}
+                title={t("testOrderSound")}
+              >
+                <Volume2 aria-hidden="true" className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
                 onClick={() => setView((current) => (current === "admin" ? "orders" : "admin"))}
                 className={"kitchen-icon-button kitchen-icon-button--admin " + (view === "admin" ? "kitchen-icon-button--active" : "")}
                 aria-label={t("admin")}
@@ -424,11 +450,11 @@ export default function Kitchen() {
           </div>
         </header>
 
-        {channelError && (
-          <div className="relative z-30 border-b border-red-500/20 bg-red-500/[0.08] px-4 py-2.5 text-center text-xs font-semibold text-red-300 backdrop-blur-xl">
+        {(channelError || syncError) && (
+          <div role="status" className="relative z-30 border-b border-red-500/20 bg-red-500/[0.08] px-4 py-2.5 text-center text-xs font-semibold text-red-300 backdrop-blur-xl">
             <span className="inline-flex items-center gap-2">
               <WifiOff className="h-3.5 w-3.5" />
-              {t("connectionLost")}
+              {t(syncError ? "ordersMayBeStale" : "connectionLost")}
             </span>
           </div>
         )}
@@ -451,12 +477,12 @@ export default function Kitchen() {
                   ))}
                 </div>
               </div>
-            ) : error ? (
+            ) : syncError && orders.length === 0 ? (
               <div className="kitchen-state-card mx-auto max-w-xl rounded-[2rem] p-10 text-center">
                 <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-red-500/20 bg-red-500/10 text-red-400">
                   <WifiOff className="h-5 w-5" />
                 </div>
-                <p className="mt-5 text-sm font-semibold text-red-300">{error}</p>
+                <p className="mt-5 text-sm font-semibold text-red-300">{t("loadFailedGeneric")}</p>
               </div>
             ) : orders.length === 0 ? (
               <div className="kitchen-state-card mx-auto max-w-2xl rounded-[2rem] px-8 py-16 text-center">
@@ -497,7 +523,7 @@ export default function Kitchen() {
                         )
                       }
                       lastDate = dateKey
-                      const isNew = now - date.getTime() < 15000
+                       const isNew = newOrderIds.has(o.id)
                       items.push(
                         <li key={o.id} className="min-w-0 list-none">
                           <article
@@ -523,6 +549,21 @@ export default function Kitchen() {
                                 >
                                   {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                                 </time>
+                                 {isNew && (
+                                   <button
+                                     type="button"
+                                     onClick={() => setNewOrderIds((previous) => {
+                                       const next = new Set(previous)
+                                       next.delete(o.id)
+                                       return next
+                                     })}
+                                     aria-label={t("acknowledgeOrder")}
+                                     title={t("acknowledgeOrder")}
+                                     className="mt-1.5 rounded-md bg-gold/15 px-2 py-1 text-xs font-bold text-gold"
+                                   >
+                                     {t("newOrder")}
+                                   </button>
+                                 )}
                               </div>
                             </div>
 
@@ -601,10 +642,12 @@ export default function Kitchen() {
                       type="button"
                       onClick={() => {
                         const next = Math.min(displayLimit + 30, 100)
+                        displayLimitRef.current = next
                         setDisplayLimit(next)
                         setLoading(true)
-                        load(next)
+                        refreshQueueRef.current?.()
                       }}
+                      disabled={loading}
                       className="kitchen-secondary-button rounded-2xl px-6 py-3.5 text-xs font-extrabold uppercase tracking-[0.16em] text-gold"
                     >
                       Load more

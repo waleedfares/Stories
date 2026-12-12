@@ -1337,20 +1337,32 @@ export async function fetchTableOrders(tableNumber: string): Promise<any[]> {
   return data ?? []
 }
 
-// Kitchen-optimized: keeps items (cooks need them immediately) but only columns kitchen displays.
+export async function fetchKitchenQueueVersion(limit: number, signal: AbortSignal): Promise<string> {
+  const pin = sessionStorage.getItem("kitchenPin")
+  if (!supabase || !pin) throw new Error(GENERIC_ERROR)
+
+  const { data, error } = await supabase
+    .rpc("get_kitchen_queue_version", { p_pin: pin, p_limit: limit })
+    .abortSignal(signal)
+  if (error || typeof data !== "string") throw new Error(GENERIC_ERROR)
+  return data
+}
+
+// Keep items and only the columns the kitchen displays.
 // Explicit column list (no SELECT *) — excludes payment_method, status etc.
 // PIN-gated via fetch_kitchen_orders(p_pin, p_limit) RPC; fallback to direct RLS public read.
 // Fix 4 deferred: notes truncation (80→200) not applied — saves only ~1.6 MB/mo but risks cutting allergy text.
 // Before truncating, run: SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY length(notes)) FROM orders WHERE created_at>now()-'7d'::interval;
 // If 95th <150, reconsider with left(notes,200). Deferred as not worth risk vs 0.03% of 5 GB.
-export async function fetchKitchenOrders(limit = 30): Promise<any[]> {
+export async function fetchKitchenOrders(limit = 30, signal?: AbortSignal): Promise<any[]> {
   if (!supabase) {
     throw new Error(GENERIC_ERROR)
   }
   const pin = typeof window !== "undefined" ? sessionStorage.getItem("kitchenPin") : null
   if (pin) {
     try {
-      const { data: rpcData, error: rpcError } = await supabase.rpc("fetch_kitchen_orders", { p_pin: pin, p_limit: limit })
+      const query = supabase.rpc("fetch_kitchen_orders", { p_pin: pin, p_limit: limit })
+      const { data: rpcData, error: rpcError } = await (signal ? query.abortSignal(signal) : query)
       if (import.meta.env.DEV && !rpcError && rpcData) logEgress("rpc:fetch_kitchen_orders", rpcData, `limit=${limit} rows=${Array.isArray(rpcData) ? rpcData.length : 0}`)
       if (!rpcError && rpcData) return rpcData as any[]
       logError(rpcError, "supabase fetch_kitchen_orders fallback")
@@ -1360,7 +1372,9 @@ export async function fetchKitchenOrders(limit = 30): Promise<any[]> {
   } else {
     logError("No kitchenPin for fetch_kitchen_orders — fallback to direct query", "supabase fetch_kitchen_orders")
   }
-  const { data, error } = await supabase
+  if (signal?.aborted) throw new Error(GENERIC_ERROR)
+
+  const query = supabase
     .from("orders")
     .select("id, created_at, table_number, customer_name, notes, items, total, paid")
     .eq("paid", false)
@@ -1368,6 +1382,7 @@ export async function fetchKitchenOrders(limit = 30): Promise<any[]> {
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(Math.min(Math.max(limit, 1), 100))
+  const { data, error } = await (signal ? query.abortSignal(signal) : query)
 
   if (import.meta.env.DEV && !error) logEgress("rest:orders kitchen fallback", data, `rows=${data?.length ?? 0}`)
   if (error) {
